@@ -312,18 +312,36 @@
   var ropeG = null, ropeC = null;
 
   /* ---------- terrain: one table from the gate, seven stations, then an S-curve ramp ---------- */
-  var BAMP = [34, -24, 42, -26, 30, -28], HS = 1, CP = [], bumpC = [], sig = 40;
+  var BAMP = [50, -36, 62, -38, 44, -40], HS = 1, CP = [], bumpC = [], sig = 40;
   var rampS = 0, rampE = 0, Lr = 0, Dd = 0, Rr = 0, UD = 0.38;
   function rampH(wx) {
     if (wx <= rampS) return 0;
     var u = Math.min(1, (wx - rampS) / Lr);
     if (u < UD) return -Dd * sm5(u / UD);
-    return -Dd + (Dd + Rr) * Math.pow((u - UD) / (1 - UD), 1.8);
+    return -Dd + (Dd + Rr) * Math.pow((u - UD) / (1 - UD), 1.7);
   }
   function tH(wx) {
     var h = rampH(wx), i;
     for (i = 0; i < 6; i++) { var q = (wx - bumpC[i]) / sig; if (q > -4 && q < 4) h += BAMP[i] * scl * HS * Math.exp(-q * q); }
     return h;
+  }
+  var BK = null;
+  function terrH(wx) {
+    if (!BK || wx <= rampE) return tH(wx);
+    var f = Math.min((wx - rampE) / 4, BK.h.length - 1), i = Math.floor(f), j = Math.min(BK.h.length - 1, i + 1);
+    return BK.h0 + BK.h[i] + (BK.h[j] - BK.h[i]) * (f - i);
+  }
+  function buildBack(dxF, dyF) {
+    // a real cliff: the ground crests in a tight rounded lip, then the face drops away almost straight down, with a ledge or two, until it is out of frame
+    var s0 = (tH(rampE) - tH(rampE - 3)) / 3, sd = 3.6, kb = 2 * (dyF + dxF * s0) / (dxF * dxF);
+    var Lc = Math.min((s0 + sd) / (1.15 * kb), 0.3 * dxF), h = [0], t = 0, y = 0, sl, ft, fall = 1.8 * H;
+    while (-y < fall && t < 4 * W) {
+      t += 4;
+      ft = (t - Lc) / (0.45 * H);
+      sl = t < Lc ? s0 + (-sd - s0) * smooth(0, Lc, t) : -sd * (1 - 0.5 * Math.exp(-Math.pow((ft - 0.32) / 0.07, 2)) - 0.35 * Math.exp(-Math.pow((ft - 0.72) / 0.06, 2)));
+      y += sl * 4; h.push(y);
+    }
+    BK = { h0: tH(rampE), h: h, len: (h.length - 1) * 4, Lc: Lc };
   }
   function dHdx(wx) { if (wx > rampE - 0.5 && wx < rampE + 1.5) { var q = Math.min(wx, rampE); return tH(q) - tH(q - 1); } return (tH(wx + 0.5) - tH(wx - 0.5)); }
   function centerOn(wx) { var yp = -dHdx(wx), n = Math.sqrt(1 + yp * yp); return { x: wx + rb * yp / n, y: floorY - tH(wx) - rb / n }; }
@@ -408,12 +426,13 @@
     return { bx: bx, by: by, dt: dt, dur: (bx.length - 1) * dt, x0: x0 };
   }
   function buildLaunch() {
-    var dxF = Math.max(0.46 * W, 0.42 * H), dyF = 0.4 * H, th, tn, cs, sn, vx, vl, vy, it, hc = function (x) { return -centerOn(x).y; }, hs, hl;
+    var dxF = Math.max(0.95 * W, 0.72 * H), dyF = 0.4 * H, th, tn, cs, sn, vx, vl, vy, it, hc = function (x) { return -centerOn(x).y; }, hs, hl;
     for (it = 0; it < 6; it++) {
       th = Math.atan(dHdx(rampE - 0.75)); tn = Math.tan(th); cs = Math.cos(th); sn = Math.sin(th);
       vx = dxF * Math.sqrt(G / (2 * (dyF + dxF * tn))); vl = vx / cs;
-      Rr = -clamp(0.86 * vl * vl / ((10 / 7) * G), 0.05 * H, 0.85 * Dd);
+      Rr = -clamp(0.86 * vl * vl / ((10 / 7) * G), 0.05 * H, 0.65 * Dd);
     }
+    buildBack(dxF, dyF);
     vy = -vl * sn; hs = hc(rampS - 1); hl = hc(rampE);
     var cl = centerOn(rampE), v0sq = Math.max(vl * vl - (10 / 7) * G * (hs - hl), 0.1 * vl * vl), v0 = Math.sqrt(v0sq);
     var xs = [], tt = [0], j, n = Math.ceil(rampE - rampS), vp = v0, tc = 0;
@@ -498,10 +517,13 @@
   function buildDump() {
     // the ball should be thrown clear in one go, bouncing off the dish, not land back in the pan and roll out
     var r = null, any = null, q, k;
-    for (q = 0; q <= 40 && !r; q++) { k = 0.15 + q * 0.1; var o = dumpSim(k); if (o && o.back === 0 && (!any || o.rim < any.rim)) any = o; if (o && o.back === 0 && o.rim === 0 && o.clr.t < 2.2) r = o; }
+    for (q = 0; q <= 40 && !r; q++) { k = 0.15 + q * 0.1; var o = dumpSim(k); if (o && small && -o.clr.vx < 300 * scl) continue; if (o && o.back === 0 && (!any || o.rim < any.rim)) any = o; if (o && o.back === 0 && o.rim === 0 && o.clr.t < 2.2) r = o; }
     if (!r) r = any || dumpSim(3);
     var cl = r.clr, Hdrop = (small ? 0.95 : 1.05) * H, yLand = cl.y + Hdrop, i;
     var tl = (-cl.vy + Math.sqrt(cl.vy * cl.vy + 2 * G * Hdrop)) / G, vE = -Math.min(Math.abs(cl.vx), (small ? 48 : 28) * scl), tau = 0.3;
+    // the throw must carry the ball past the platform's left end (and clear of it) before it drops below the platform top
+    var xEdge = SXw + SG.cx - SG.pl - 1.7 * rb, uG = (-cl.vy + Math.sqrt(cl.vy * cl.vy + 2 * G * Math.max(1, SYw + SG.pTop - rb - cl.y))) / G, vcap = (small ? 48 : 28) * scl;
+    while (cl.x + vE * uG + (cl.vx - vE) * tau * (1 - Math.exp(-uG / tau)) > xEdge && vcap < 500 * scl) { vcap += 6 * scl; vE = -vcap; }
     // the throw's sideways speed bleeds off in the fall, so the ball drops near-vertically into the frame
     var fx = function (u) { return cl.x + vE * u + (cl.vx - vE) * tau * (1 - Math.exp(-u / tau)); };
     var xLand = fx(tl), vxL = vE + (cl.vx - vE) * Math.exp(-tl / tau), vyL = cl.vy + G * tl, landR = 1.2 * rb, vxB = vxL * 0.8, th = 0.08, hB, vyB, tUp;
@@ -513,7 +535,7 @@
     var capX = xLand + vxB * tUp;
     CXo = xLand - (GC.piv[4] + landR); CYo = yLand + rb - GC.yb;
     var yBar = CYo + GC.barY, uB = (-cl.vy + Math.sqrt(Math.max(0, cl.vy * cl.vy + 2 * G * (yBar - cl.y)))) / G, drift = Math.max(0, fx(Math.min(uB, tl)) - xLand);
-    GC.po = Math.max(1.95, (landR + drift + rb + clamp(rb * 0.2, 5, 11) + 9) / rb); GC.extR = 0;
+    GC.po = Math.max(small ? 4.13 : 1.95, (landR + drift + rb + clamp(rb * 0.2, 5, 11) + 9) / rb); GC.extR = 0;
     var tLand = cl.t + tl, tCap = tLand + tUp;
     DP = { dt: r.dt, A: r.A, PS: r.PS, WR: r.WR, SX: r.SX, BX: r.BX, BY: r.BY, tStop: r.tStop, tSep: r.tSep, clr: cl, xLand: xLand, yLand: yLand, tLand: tLand, vyL: vyL, vE: vE, tau: tau,
       vxB: vxB, vyB: vyB, eB: vyB / vyL, capX: capX, tCap: tCap, thCap: th, omCap: vxB / (GC.L * Math.cos(th)), tEnd: tCap + 1.2 };
@@ -528,7 +550,7 @@
   }
 
   /* ---------- layout ---------- */
-  var cardA = $("#cardA"), cardB = $("#cardB"), twoH = $("#twoH");
+  var cardA = $("#cardA"), cardB = $("#cardB"), cardC = $("#cardC"), twoH = $("#twoH");
   function layout() {
     W = stage.clientWidth; H = stage.clientHeight; dpr = DPRQ ? +DPRQ : Math.min(window.devicePixelRatio || 1, 2);
     [cv, cvb].forEach(function (c) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); });
@@ -536,16 +558,22 @@
     small = W < 700; var i;
     rb = clamp(W * (small ? 0.056 : 0.04), 18, 50); scl = H / 720; G = 1150 * scl; Gf = G;
     xA = W * (small ? 0.26 : 0.3); floorY = H * (small ? 0.75 : 0.77); camDY = floorY - H * (small ? 0.72 : 0.74); HS = small ? 0.7 : 1;
-    dsp = W * (small ? 0.8 : 0.62); sig = (small ? 0.16 : 0.14) * dsp;
+    dsp = W * (small ? 1.1 : 0.92); sig = (small ? 0.16 : 0.14) * dsp;
     for (i = 0; i < 7; i++) CP[i] = W + xA + i * dsp;
     for (i = 0; i < 6; i++) bumpC[i] = CP[i] + dsp / 2;
-    Lr = Math.max(0.62 * W, 0.5 * H); rampS = CP[6] + 0.1 * W; rampE = rampS + Lr; Dd = Math.min(0.5 * H, 0.5 * Lr); Rr = -0.2 * H;
+    Lr = Math.max(0.85 * W, 0.65 * H); rampS = CP[6] + 0.1 * W; rampE = rampS + Lr; Dd = Math.min(0.62 * H, 0.5 * Lr); Rr = -0.2 * H;
     SG = { cx: W / 2, half: W / 2 - xA, beamY: H * (small ? 0.48 : 0.38), str: H * (small ? 0.28 : 0.3), ph: rb * 2.6, bottom: H * (small ? 0.9 : 0.92) };
+    SG.pl = small ? W / 2 : SG.half + 1.15 * SG.ph; SG.pTop = SG.bottom + 23;
     var gBot = gTop.offsetTop + gTop.offsetHeight;
     GG = mkGeom(W / 2, Math.max(gBot + H * (small ? 0.08 : 0.06), H * 0.3), floorY - BASEH, 0.55, W);
-    ctText.style.left = small ? "var(--pad)" : (W * 0.55) + "px"; ctText.style.top = small ? "" : (H * 0.24) + "px";
+    ctText.style.left = small ? "var(--pad)" : (W * 0.55) + "px"; ctText.style.top = small ? "" : (H * 0.32) + "px";
+    if (small) {
+      var ch0 = $("h2", ctText); if (!ch0.dataset.fs) ch0.dataset.fs = ch0.style.fontSize; ch0.style.fontSize = ch0.dataset.fs; ch0.style.whiteSpace = "nowrap";
+      var room0 = W - 2 * (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--pad")) || 24), cf0 = parseFloat(getComputedStyle(ch0).fontSize);
+      if (ch0.scrollWidth > room0) ch0.style.fontSize = Math.floor(cf0 * room0 / ch0.scrollWidth) + "px";
+    }
     var ctBot = small ? ctText.offsetTop + ctText.offsetHeight : 0;
-    GC = small ? mkGeom(W * 0.5, Math.max(ctBot + H * 0.05, H * 0.5), H * 0.93, 1.6, W) : mkGeom(W * 0.3, H * 0.2, H * 0.82, 2.0, W);
+    GC = small ? mkGeom(W * 0.5, Math.max(ctBot + H * 0.05, H * 0.5), H * 0.93, 1.6, W) : mkGeom(W * 0.3, H * 0.28, H * 0.82, 2.0, W);
     C.cap = GG.maxA + 0.06; C2.cap = GC.maxA + 0.06; C2.k = 10;
     buildLaunch(); buildDump();
     if (!small) {
@@ -553,20 +581,21 @@
       var ch = $("h2", ctText), cl0 = Math.max(W * 0.55, GC.piv[4] + (GC.po + 0.25) * rb + 0.035 * W); ctText.style.left = cl0 + "px"; if (!ch.dataset.fs) ch.dataset.fs = ch.style.fontSize; ch.style.fontSize = ch.dataset.fs;
       var cf = parseFloat(getComputedStyle(ch).fontSize), room = W - cl0 - 56; ch.style.whiteSpace = "nowrap";
       if (ch.scrollWidth > room) ch.style.fontSize = Math.floor(cf * room / ch.scrollWidth) + "px";
-      ch.style.whiteSpace = "";
     }
     var sc = reduce ? 0.5 : 1;
     DUR = [1, 1, 1, 1, 1, 1, LA.tEnd * sc, 1, 1, 1, DP.tEnd * sc]; setVin(0, CP[6]);
     ropeC = new Rope(GC.piv[4], GC.barY, GC.L - rb, 0, 0, 0); ropeG = C.gone[4] ? new Rope(GG.piv[4], GG.barY, GG.L - rb, 0, 0, 0) : null;
     panels.forEach(function (p, k) { p.style.left = (CP[k] - xA) + "px"; p.style.width = W + "px"; p.style.top = camDY + "px"; });
     placeRxn();
-    var cw = small ? W * 0.84 : W * 0.21;
-    cardA.style.width = cw + "px"; cardB.style.width = cw + "px";
+    var cw = small ? W * 0.84 : W * 0.195, cds = [cardA, cardB, cardC];
+    cds.forEach(function (c) { c.style.width = cw + "px"; });
     if (small) {
-      var top = twoH.parentNode.offsetTop + twoH.offsetHeight + 22;
-      cardA.style.left = W * 0.08 + "px"; cardA.style.top = top + "px";
-      cardB.style.left = W * 0.08 + "px"; cardB.style.top = (top + cardA.offsetHeight + 12) + "px";
-    } else { cardA.style.left = W * 0.36 + "px"; cardA.style.top = H * 0.14 + "px"; cardB.style.left = W * 0.64 + "px"; cardB.style.top = H * 0.14 + "px"; }
+      var top = twoH.parentNode.offsetTop + twoH.offsetHeight + 18;
+      cds.forEach(function (c) { c.style.left = W * 0.08 + "px"; c.style.top = top + "px"; top += c.offsetHeight + 10; });
+    } else {
+      var mh = 0; cds.forEach(function (c) { c.style.minHeight = ""; mh = Math.max(mh, c.offsetHeight); });
+      cds.forEach(function (c, k) { c.style.minHeight = mh + "px"; c.style.left = W * (0.3 + 0.2225 * k) + "px"; c.style.top = H * 0.16 + "px"; });
+    }
     [[vScale, SXw, SYw], [vContact, CXo, CYo]].forEach(function (a) { a[0].style.left = a[1] + "px"; a[0].style.top = a[2] + "px"; a[0].style.width = W + "px"; a[0].style.height = H + "px"; });
     SW.L.hx = null; SW.R.hx = null;
   }
@@ -683,6 +712,10 @@
   var X = 0, V = 0, A = 0, tau = 0, tauS = 0, Tg = 0, ctl = "rest", zone = 0, Pr = 0, P = 0, cine = null, needFresh = false;
   var lastIn = -9, lastDir = 0, touching = false, vPr = 0, PrPrev = 0, edgePush = 0, vCap = 1.15;
   var ZL = [[0, 6], [7, 10], [11, 11]], VIN = 1.0, KTR = 9, AMAX = 1.9, ABRK = 2.4, AMIN = 0.4, CFLAT = 1.4, CLO = 0.25, VMAX = 1.8;
+  var RW = 2 * PI / 2.6;
+  var FLG = 1.3;
+  function rockAmp() { return (small ? 0.22 : 0.16) * rb / dsp; }
+  function inWell(e, v, te, tv) { if (zone === 0 && !reduce) return (e * v >= 0 && Math.sqrt(e * e + v * v / (RW * RW)) < 2.2 * rockAmp()) || (Math.abs(e) < 0.0015 && Math.abs(v) < 0.012); return Math.abs(e) < te && Math.abs(v) < tv; }
   var eng = 0, pend = 0, vtg = 0, rockT = 0, zArm = true, NOIN = { eng: 0, trk: 0, vt: 0 };
   var B = { x: 0, v: 0, a: 0, air: false, ax: 0, ay: 0, avx: 0, avy: 0, ent: false, dir: 1, hit: 0 };
   var CF = { on: false, x: 0, y: 0, vx: 0, vy: 0 };
@@ -704,8 +737,14 @@
       var dx = n - x, ad = Math.abs(dx), dir = mv ? (v > 0 ? 1 : -1) : (dx > 0 ? 1 : -1), sp = Math.abs(v), wx = stationX(x);
       var gs = z === 0 ? -(5 / 7) * G * (tH(wx + 1) - tH(wx - 1)) / 2 / dsp : 0, ends = z > 0 || x < 0 || x > 6;
       // the backstop: once a free ball is within a third of a stop and heading for it, it brakes to rest exactly there
-      if ((ends || ad < 0.32) && dx * dir > 0 && !(o.ent && v > 0)) {
+      if ((ends || ad < (z === 0 ? 0.42 : 0.32)) && dx * dir > 0 && !(o.ent && v > 0)) {
         if (ad < 0.0015 && sp < 0.012) a -= 8 * v * fr;
+        else if (z === 0 && !ends) {
+          // ease into the stop: follow a speed that falls in proportion to the distance left, so the slide ends as a smooth curve the rock can pick up
+          var vp = 1.6 * rockAmp() * RW, vd = Math.sqrt(12 * ad * ad + vp * vp), tw = 8 * (vd - sp) - 12 * ad * sp / vd;
+          if (tw > 0) tw = Math.min(tw, 1.4 * AMIN); else tw = -Math.min(Math.max(-tw, 0.7 * Math.max(0, sp * sp - vp * vp) / (2 * ad)), 8);
+          a += dir * tw * fr;
+        }
         else if (sp >= Math.sqrt(2 * AMIN * ad)) a -= dir * Math.min(Math.max(sp * sp / (2 * ad), CLO * sp), 8) * fr;
         else a += dir * 1.4 * AMIN * fr;
         a -= gs * fr;
@@ -796,7 +835,7 @@
     B.air = false; B.ent = false; B.a = 0; pend = 0; eng = 0;
     if (td) td.dead = true;
   }
-  function endCine(n) { cine = null; zone = zoneOf(n); X = Tg = n; V = 0; A = 0; tau = 0; ctl = "rest"; needFresh = true; lastDir = 0; edgePush = 0; B.air = false; B.a = 0; setVin(0, CP[6]); }
+  function endCine(n) { cine = null; zone = zoneOf(n); X = Tg = n; V = 0; A = 0; rockT = 0; tau = 0; ctl = "rest"; needFresh = true; lastDir = 0; edgePush = 0; B.air = false; B.a = 0; setVin(0, CP[6]); }
   function tierStep(dir) {
     lastIn = clk(); hideCue(); needFresh = false;
     var n = Math.round(X) + dir;
@@ -835,7 +874,7 @@
   function touchEnd() {
     if (!td) return; touching = false;
     if (zone === 1) { td = null; touching = false; return; }
-    var dead = td.dead, fv = td.ax && clk() - (td.mv || 0) < 0.08 ? clamp(td.vel * 0.6 / dsp, -0.9, 0.9) : 0; td = null; if (dead || cine) return;
+    var dead = td.dead, fv = td.ax && clk() - (td.mv || 0) < 0.08 ? clamp(td.vel * 0.6 * FLG / dsp, -0.9, 0.9) : 0; td = null; if (dead || cine) return;
     lastIn = clk() - 0.2;
     // a flick hands its speed to the ball, the way a flicked page keeps scrolling
     if (fv * (V + pend) >= 0 && Math.abs(fv) > Math.abs(V + pend)) { pend += (fv - V - pend) * 0.9; eng = 1; }
@@ -854,21 +893,33 @@
     if (ctl !== "rest") rockT = 0;
     if (td && td.ax) {
       if (clk() - (td.mv || 0) > 0.05) td.vel *= Math.exp(-dt * 12);
-      vtg = clamp(td.vel * 0.6 / dsp, -VIN, VIN); trk = KTR; eng = 1; tau = vtg / VIN;
+      vtg = clamp(td.vel * 0.6 * FLG / dsp, -VIN, VIN); trk = KTR; eng = 1; tau = vtg / VIN;
     } else { tau *= Math.exp(-dt * 7); eng *= Math.exp(-dt * 10); }
     if (pend && ctl === "rest") ctl = "free";
     if (ctl === "gov") {
-      var w = 3.4, ac = clamp(w * w * (Tg - X) - 2 * w * V, -AMAX, AMAX);
-      A += (ac - A) * (1 - Math.exp(-dt * 12));
-      V = clamp(V + A * dt, -vCap, vCap); X += V * dt;
-      if (Math.abs(X - Tg) < 6e-4 && Math.abs(V) < 4e-3) { X = Tg; V = 0; A = 0; ctl = "rest"; edgePush = 0; }
-    } else if (ctl === "rest" && Math.abs(tau) < 0.015 && !trk) {
-      A = 0; V = 0;
-      // at rest the ball never quite stops: it rocks a few pixels about its stop until the next push
       if (zone === 0 && !reduce) {
-        rockT += dt; var ra = (small ? 0.22 : 0.16) * rb / dsp * smooth(0.3, 1.8, rockT), wr = 2 * PI / 2.6, n0 = Math.round(X);
-        X = n0 + ra * Math.sin(wr * rockT) * (0.85 + 0.15 * Math.sin(0.41 * rockT)); V = ra * wr * Math.cos(wr * rockT);
+        // same law as a free ball: a speed that eases down to a gentle through-speed at the stop, captured by the rock as it crosses
+        var dg = Tg - X, sg = dg >= 0 ? 1 : -1, vd = Math.min(vCap, Math.sqrt(4 * dg * dg + Math.pow(1.6 * rockAmp() * RW, 2))), pe = X - Tg;
+        var ac = sg * clamp(20 * (vd - sg * V), -2.6, AMAX);
+        A += (ac - A) * (1 - Math.exp(-dt * 12));
+        V = clamp(V + A * dt, -vCap, vCap); X += V * dt;
+        if (pe * (X - Tg) <= 0 && inWell(X - Tg, V, 0, 0)) { A = 0; ctl = "rest"; edgePush = 0; }
+      } else {
+        var w = 3.4; ac = clamp(w * w * (Tg - X) - 2 * w * V, -AMAX, AMAX);
+        A += (ac - A) * (1 - Math.exp(-dt * 12));
+        V = clamp(V + A * dt, -vCap, vCap); X += V * dt;
+        if (inWell(X - Tg, V, 6e-4, 4e-3)) { A = 0; ctl = "rest"; edgePush = 0; }
       }
+    } else if (ctl === "rest" && Math.abs(tau) < 0.015 && !trk) {
+      A = 0;
+      // at rest the ball never quite stops: one pendulum-like oscillator inherits the ball's own position and speed on arrival and swells to a small steady rock
+      if (zone === 0 && !reduce) {
+        var ra = rockAmp(), wr = RW, n0 = Math.round(X), e = X - n0, v = V, h2 = dt / 4, k, a2, fl = ra * 0.12, g;
+        if (rockT === 0 && e * e + v * v / (wr * wr) < 1.2 * fl * 1.2 * fl) v = (v < 0 ? -1 : 1) * wr * Math.sqrt(Math.max(0, 1.44 * fl * fl - e * e));
+        rockT += dt;
+        for (k = 0; k < 4; k++) { a2 = Math.max(e * e + v * v / (wr * wr), 1e-12); g = Math.max(-3, 1 - fl * fl / a2); v += (-wr * wr * e - (2 / 3) * g * v) * h2; e += v * h2; }
+        X = n0 + e; V = v;
+      } else { X = Math.round(X); V = 0; }
     }
     else {
       ctl = "free"; B.x = X; B.v = V; B.a = A;
@@ -878,14 +929,14 @@
       if (B.hit) { click(clamp(B.hit / (420 * scl), 0.15, 0.9)); B.hit = 0; }
       X = B.x; V = B.v; A = B.a;
       var nS = Math.round(X);
-      if (!B.air && !B.ent && !trk && !pend && eng < 0.05 && Math.abs(X - nS) < 0.0015 && Math.abs(V) < 0.012 && nS >= ZL[zone][0] && nS <= ZL[zone][1]) { X = nS; V = 0; A = 0; ctl = "rest"; edgePush = 0; }
+      if (!B.air && !B.ent && !trk && !pend && eng < 0.05 && inWell(X - nS, V, 0.0015, 0.012) && nS >= ZL[zone][0] && nS <= ZL[zone][1]) { A = 0; ctl = "rest"; edgePush = 0; }
     }
     tauS += (tau - tauS) * (1 - Math.exp(-dt * 6));
   }
   var veil = $("#veil"), veilOn = false;
   function setState(n) {
     predT = -9; predN = predRaw = clamp(n, 0, 6);
-    zone = zoneOf(n); X = Tg = n; V = 0; A = 0; tau = tauS = 0; ctl = "rest"; cine = null; lastDir = 0; edgePush = 0; setVin(0, CP[6]); Pr = P = PrPrev = n; vPr = 0;
+    zone = zoneOf(n); X = Tg = n; V = 0; A = 0; rockT = 0; tau = tauS = 0; ctl = "rest"; cine = null; lastDir = 0; edgePush = 0; setVin(0, CP[6]); Pr = P = PrPrev = n; vPr = 0;
     B.air = false; B.ent = false; B.a = 0; CF.on = false; pend = 0; eng = 0;
     SW.L.psi = SW.L.v = SW.R.psi = SW.R.v = 0; SW.L.hx = SW.R.hx = null; SP.init = false;
     if (n >= 11) capture(false); else if (captured) uncapture();
@@ -1089,18 +1140,20 @@
   function hash(i) { var x = Math.sin(i * 127.1) * 43758.5453; return x - Math.floor(x); }
 
   function drawTerrain() {
+    if (ST.tDump >= 0) return;
     var tf = 1 - smooth(SYw + H * 0.62, SYw + H * 1.02, ST.cy);
     if (tf <= 0.005) return;
     var cF = ctx; ctx = ctxB; setCam(ctx); ctx.globalAlpha = tf;
     var vx0 = ST.cx - W / (2 * ST.z) - 10, vx1 = ST.cx + W / (2 * ST.z) + 10, vy1 = ST.cy + H / (2 * ST.z);
-    var xs = vx0, xe = Math.min(rampE, vx1);
+    var xs = vx0, xe = Math.min(rampE + (BK ? BK.len : 0), vx1);
     if (xe > xs && floorY - 140 * scl < vy1) {
       var pts = [], x, i, k;
-      for (x = xs; x < xe; x += 4) pts.push([x, floorY - tH(x)]);
-      pts.push([xe, floorY - tH(xe)]);
+      var yCap = floorY + 1.15 * H + 40;
+      for (x = xs; x < xe; x += 4) pts.push([x, Math.min(yCap, floorY - terrH(x))]);
+      pts.push([xe, Math.min(yCap, floorY - terrH(xe))]);
       var bot = floorY + 1.15 * H, gr = ctx.createLinearGradient(0, floorY - 120 * scl, 0, bot);
       gr.addColorStop(0, "#2d3338"); gr.addColorStop(0.14, "#1d2124"); gr.addColorStop(0.5, "#121517"); gr.addColorStop(0.8, "rgba(12,14,15,.6)"); gr.addColorStop(1, "rgba(12,14,15,0)");
-      ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(pts[0][0], bot);
+            ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(pts[0][0], bot);
       for (i = 0; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
       ctx.lineTo(xe, bot); ctx.closePath(); ctx.fill();
       ctx.save(); ctx.clip(); ctx.lineJoin = "round";
@@ -1117,7 +1170,7 @@
       }
       var c0 = Math.floor(xs / 9), c1 = Math.ceil(xe / 9);
       for (var cI = c0; cI <= c1; cI++) for (k = 0; k < 6; k++) {
-        var hx = cI * 9 + hash(cI * 7 + k) * 9, hy0 = floorY - tH(hx);
+        var hx = cI * 9 + hash(cI * 7 + k) * 9, hy0 = floorY - terrH(hx);
         var yy = hy0 + 12 + hash(cI * 13 + k * 3) * (k * 38 + 30) * scl;
         ctx.fillStyle = "rgba(" + (hash(cI + k) > 0.5 ? "225,232,236" : "0,0,0") + "," + (0.025 + hash(cI * 3 + k) * 0.06) + ")";
         ctx.fillRect(hx, yy, 1 + hash(cI + 9 * k) * 1.5, 1 + hash(cI + 5 * k) * 1.5);
@@ -1130,10 +1183,6 @@
       ctx.strokeStyle = "rgba(222,230,235,.55)"; ctx.lineWidth = 1.8; ctx.beginPath();
       for (i = 0; i < pts.length; i++) { if (i) ctx.lineTo(pts[i][0], pts[i][1]); else ctx.moveTo(pts[i][0], pts[i][1]); }
       ctx.stroke();
-      if (xe >= rampE - 0.5) {
-        var cg = ctx.createLinearGradient(xe - 14, 0, xe, 0); cg.addColorStop(0, "rgba(0,0,0,0)"); cg.addColorStop(1, "rgba(0,0,0,.5)");
-        ctx.fillStyle = cg; ctx.fillRect(xe - 14, pts[pts.length - 1][1], 14, bot);
-      }
       if (ST.onT && ST.bvis) {
         // the shadow sits at the contact point, which on a slope is off to one side of the ball's centre
         var bxc = ST.bx, cq = bxc - (centerOn(bxc).x - bxc); cq = bxc - (centerOn(cq).x - cq);
@@ -1199,6 +1248,16 @@
     var g = SG, sc = ST.sc, a = sc.a, pl = plateL(a), pr = plateR(a), gr, bottom = g.bottom, bt = Math.max(6, rb * 0.15);
     var al = ST.haze * (1 - smooth(0.4, 0.85, ST.solo || 0)); if (al < 0.01) return;
     ctx.save(); ctx.translate(SXw, SYw); ctx.globalAlpha = al;
+    // the stand sits on a defined platform with a clean edge at each end, built like the cradle's base
+    var px0 = g.cx - g.pl, px1 = g.cx + g.pl, pyb = g.pTop;
+    softShadow(g.cx, pyb + BASEH + 4, (px1 - px0) * 0.6, 14, 0.75);
+    gr = ctx.createLinearGradient(0, pyb, 0, pyb + BW * 0.55); gr.addColorStop(0, "#565d63"); gr.addColorStop(1, "#2a2f33");
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(px0 + BW, pyb); ctx.lineTo(px1 - BW, pyb); ctx.lineTo(px1, pyb + BW * 0.55); ctx.lineTo(px0, pyb + BW * 0.55); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "rgba(226,232,236,.42)"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(px0 + BW, pyb + 0.5); ctx.lineTo(px1 - BW, pyb + 0.5); ctx.stroke();
+    gr = ctx.createLinearGradient(0, pyb + BW * 0.55, 0, pyb + BASEH); gr.addColorStop(0, "#30363b"); gr.addColorStop(0.5, "#1b1f22"); gr.addColorStop(1, "#0f1112");
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.roundRect(px0, pyb + BW * 0.55, px1 - px0, BH, [0, 0, 5, 5]); ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,.2)"; ctx.fillRect(px0 + 1, pyb + BW * 0.55, px1 - px0 - 2, 1);
+    ctx.save(); ctx.shadowColor = "rgba(182,255,42,.55)"; ctx.shadowBlur = 8; ctx.fillStyle = "rgba(182,255,42,.85)"; ctx.fillRect(px0 + 18, pyb + BW * 0.55 + BH * 0.5, px1 - px0 - 36, 2); ctx.restore();
     gr = ctx.createLinearGradient(g.cx - 38, 0, g.cx + 38, 0);
     gr.addColorStop(0, "#0e1012"); gr.addColorStop(0.3, "#3a4147"); gr.addColorStop(0.42, "#6b747b"); gr.addColorStop(0.62, "#262b2f"); gr.addColorStop(1, "#0b0c0d");
     ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(g.cx - 9, g.beamY); ctx.lineTo(g.cx + 9, g.beamY); ctx.lineTo(g.cx + 34, bottom); ctx.lineTo(g.cx - 34, bottom); ctx.closePath(); ctx.fill();
