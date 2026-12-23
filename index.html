@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Equal &amp; Opposite | Financial consulting for creatives</title>
+<meta name="description" content="Every creative move has an equal and opposite money move. Financial consulting for creatives, studios and live event companies. New York.">
+<meta name="theme-color" content="#0F1112">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 743.2 312'%3E%3Crect width='743.2' height='312' fill='%230F1112'/%3E%3Cpath d='M177.2 6H737.2L706 102H146Z' fill='%23B6FF2A'/%3E%3Cpath d='M37.2 210H597.2L566 306H6Z' fill='%23B6FF2A'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/jost-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/site.css">
+</head>
+<body class="locked">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="measure" viewBox="0 0 743.2 312"><path d="M177.2 6H737.2L706 102H146Z"/><path d="M37.2 210H597.2L566 306H6Z"/></symbol>
+</svg>
+<div class="grain" aria-hidden="true"></div>
+<div class="prog" id="prog"></div>
+
+<div class="loader" id="loader" role="status" aria-label="Loading">
+  <svg class="mk" viewBox="0 0 743.2 312" aria-hidden="true"><path class="bar-a" d="M177.2 6H737.2L706 102H146Z"/><path class="bar-b" d="M37.2 210H597.2L566 306H6Z"/></svg>
+  <div class="count" id="count">0</div>
+</div>
+
+<div class="stage" id="stage">
+  <canvas id="cvb" aria-hidden="true"></canvas>
+
+  <div class="world" id="world">
+    <section class="panel" data-i="0">
+      <div class="pad" style="position:absolute;left:0;top:18vh" data-px="0.12">
+        <h2 class="giant" style="font-size:clamp(34px,6.2vw,112px)">Every creative<br>action has an<br><em>equal and opposite</em><br>financial reaction.</h2>
+      </div>
+    </section>
+    <section class="panel" data-i="1">
+      <div class="act" data-px="0.12"><div class="tag">Creative action</div><h2 class="giant">Touring</h2></div>
+      <div class="rxn" data-px="0.06"><div class="tag">Financial reaction</div><h3>Multi-region taxation</h3></div>
+    </section>
+    <section class="panel" data-i="2">
+      <div class="act" data-px="0.12"><div class="tag">Creative action</div><h2 class="giant">Releasing music</h2></div>
+      <div class="rxn" data-px="0.06"><div class="tag">Financial reaction</div><h3>Settlement management</h3></div>
+    </section>
+    <section class="panel" data-i="3">
+      <div class="act" data-px="0.12"><div class="tag">Creative action</div><h2 class="giant">Production needs</h2></div>
+      <div class="rxn" data-px="0.06"><div class="tag">Financial reaction</div><h3>Big cash flow swings</h3></div>
+    </section>
+    <section class="panel" data-i="4">
+      <div class="act" data-px="0.12"><div class="tag">Creative action</div><h2 class="giant">Selling merch</h2></div>
+      <div class="rxn" data-px="0.06"><div class="tag">Financial reaction</div><h3>Sales tax and inventory</h3></div>
+    </section>
+    <section class="panel" data-i="5">
+      <div class="act" data-px="0.12"><div class="tag">Creative action</div><h2 class="giant">A brand deal</h2></div>
+      <div class="rxn" data-px="0.06"><div class="tag">Financial reaction</div><h3>Invoicing and late payments</h3></div>
+    </section>
+    <section class="panel" data-i="6">
+      <div class="pad" style="position:absolute;left:0;top:20vh" data-px="0.12">
+        <h2 class="giant" id="twoH" style="font-size:clamp(40px,7vw,120px)">Two <br>ways in.</h2>
+      </div>
+      <div class="card" id="cardA"><div class="tag">Companies</div><h3>Fractional CFO</h3><p>Books, cash and budgets, part time.</p></div>
+      <div class="card" id="cardB"><div class="tag">Individual creatives</div><h3>Money sessions</h3><p>One hour on your money. One plan.</p></div>
+    </section>
+
+    <div class="scene" id="vScale">
+      <div id="youBox" style="position:absolute;left:var(--pad);top:clamp(104px,17vh,170px)"><div class="tag">Your move</div><h2 class="giant" id="oYou" style="font-size:clamp(30px,4.6vw,76px);max-width:9em">A busy season</h2></div>
+      <div id="ourBox" style="position:absolute;right:var(--pad);top:clamp(104px,17vh,170px);text-align:right"><div class="tag" style="justify-content:flex-end">Our move</div><h2 class="giant" id="oUs" style="font-size:clamp(30px,4.6vw,76px);color:var(--neon)">Foundations</h2><p id="oLine" style="margin-top:12px;color:var(--mute);margin-left:auto;max-width:28ch"></p></div>
+    </div>
+    <div class="scene" id="vContact">
+      <div style="position:absolute;left:var(--pad);top:22vh" class="ct" id="ctText">
+        <div class="tag">Start</div>
+        <h2 class="giant" style="font-size:clamp(44px,7.4vw,124px)">Got a move<br><em>in mind?</em></h2>
+        <div style="margin-top:26px;display:flex;gap:16px;align-items:center;flex-wrap:wrap"><a class="pill big" href="#">Start a conversation &rarr;</a></div>
+        <p style="margin-top:16px;color:var(--mute);font-size:14px">[NEEDS DATA: contact email and booking link]</p>
+        <p class="fun" id="fun"><span class="odo" id="odo"></span> <span id="clkS">clacks</span>. Imagine your books balancing this smoothly.</p>
+      </div>
+    </div>
+  </div>
+
+  <canvas id="cv" aria-label="Interactive scene"></canvas>
+
+  <div id="gate">
+    <div class="g-top"><h1>Let go to <em>enter.</em></h1><p>Grab any ball. Pull it back. Let go.</p></div>
+    <div class="g-bot">
+      <a class="skip" href="#" id="skip">Skip the cradle</a>
+    </div>
+  </div>
+  <div class="vig" aria-hidden="true"></div>
+</div>
+
+<nav class="dots" id="dots" aria-label="Steps"></nav>
+<div class="veil" id="veil" aria-hidden="true"></div>
+
+<header class="hud">
+  <a class="brand" href="#" id="brand" aria-label="Equal and Opposite"><svg viewBox="0 0 743.2 312" aria-hidden="true"><use href="#measure"/></svg><span>Equal &amp; Opposite</span></a>
+  <a class="pill" href="#" id="cta"><span class="lg">Start a conversation</span><span class="sm">Start</span> &rarr;</a>
+</header>
+<div class="cue" id="cue"><i></i><span id="cueT">Scroll</span></div>
+<button class="snd" id="snd" aria-pressed="false">Sound off</button>
+
+<script src="js/physics.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
