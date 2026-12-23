@@ -15,25 +15,33 @@
   var body = document.body;
 
   var stage = $("#stage"), cv = $("#cv"), ctx = cv.getContext("2d"), cvb = $("#cvb"), ctxB = cvb.getContext("2d");
+  var GL3 = !!window.Ground && window.Ground.init($("#cvg")), OB = GL3 && !!window.Objects3 && window.Objects3.init($("#cvo"));
   var world = $("#world"), gate = $("#gate"), vScale = $("#vScale"), vContact = $("#vContact"), panels = $$(".panel");
   var W = 0, H = 0, dpr = 1, rb = 24, scl = 1, G = 900, Gf = 1000, xA = 0, floorY = 0, dsp = 0, small = false;
   var gTop = $(".g-top"), ctText = $("#ctText"), camDY = 0;
-  var mode = "gate", booted = false, touched = false;
+  var mode = "gate", booted = false;
 
   /* ---------- loader ---------- */
-  var loader = $("#loader"), countEl = $("#count");
+  var loader = $("#loader"), countEl = $("#count"), lfill = $("#lfill"), bootT = 0;
   function boot() {
-    if (booted) return; booted = true;
-    loader.classList.add("done");
-    setTimeout(function () { loader.style.display = "none"; }, 900);
+    if (booted) return; booted = true; bootT = performance.now();
+    loader.classList.add("done"); body.classList.remove("loading");
+    setTimeout(function () { loader.style.display = "none"; }, 1400);
   }
   (function () {
     if (reduce || DBG) { countEl.textContent = "100"; boot(); return; }
-    var t0 = performance.now();
+    // the hairline runs to 90% on time alone and only completes once fonts and the page have loaded
+    var t0 = performance.now(), ready = false, shown = 0;
+    var fr = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+    var ld = new Promise(function (r) { if (document.readyState === "complete") r(); else window.addEventListener("load", r); });
+    Promise.all([fr, ld]).then(function () { ready = true; });
+    setTimeout(function () { ready = true; }, 4000);
     (function tick(now) {
-      var p = clamp((now - t0) / 1500, 0, 1);
-      countEl.textContent = Math.round((1 - Math.pow(1 - p, 3)) * 100);
-      if (p < 1) requestAnimationFrame(tick); else setTimeout(boot, 200);
+      var p = clamp((now - t0) / 950, 0, 1); if (!ready) p = Math.min(p, 0.9);
+      shown += (p - shown) * 0.16; if (p >= 1 && shown > 0.996) shown = 1;
+      lfill.style.transform = "scaleX(" + shown.toFixed(4) + ")";
+      countEl.textContent = ("00" + Math.round(shown * 100)).slice(-3);
+      if (shown < 1) requestAnimationFrame(tick); else setTimeout(boot, 160);
     })(t0);
   })();
 
@@ -84,23 +92,34 @@
   (function () { var n = Math.sqrt(LKx * LKx + LKy * LKy + LKz * LKz); LKx /= n; LKy /= n; LKz /= n; HHx = LKx; HHy = LKy; HHz = LKz + 1; n = Math.sqrt(HHx * HHx + HHy * HHy + HHz * HHz); HHx /= n; HHy /= n; HHz /= n; })();
 
   var sprites = {};
-  function sphereDims(r) { var R = Math.min(Math.ceil(r * dpr / 4) * 4, 120), N = Math.ceil(2 * R) + 6; return { R: R, N: N, sf: r / R }; }
+  // sprites are rendered 1.5x oversize and drawn down with high-quality smoothing
+  function sphereDims(r) { var R = Math.min(Math.ceil(r * dpr * 1.5 / 4) * 4, 180), N = Math.ceil(2 * R) + 6; return { R: R, N: N, sf: r / R }; }
+  var SS = 4;
+  function shadeAt(nx, ny) {
+    var rr = nx * nx + ny * ny; if (rr >= 1) return null;
+    var nz = Math.sqrt(1 - rr), l = envC(2 * nz * nx, -2 * nz * ny), om = 1 - nz, om2 = om * om, F = 0.62 + 0.38 * om2 * om2 * om;
+    var ndh = Math.max(0, nx * HHx + ny * HHy + nz * HHz);
+    return { v: l * F * 0.84, sp: Math.pow(ndh, 220) * 1.7, ao: 0.8 + 0.2 * smooth(-1, 0.1, -ny) };
+  }
+  // 4x4 samples per pixel: clean rims and a clean horizon line at any size
+  function shadePx(pxx, py, cc, R) {
+    var v = 0, sp = 0, ao = 0, n = 0, i, j, o;
+    for (j = 0; j < SS; j++) for (i = 0; i < SS; i++) {
+      o = shadeAt((pxx + (i + 0.5) / SS - cc) / R, (py + (j + 0.5) / SS - cc) / R);
+      if (o) { v += o.v; sp += o.sp; ao += o.ao; n++; }
+    }
+    if (!n) return null;
+    return { v: v / n, sp: sp / n, ao: ao / n, a: n / (SS * SS) };
+  }
   function chromeSprite(r) {
     var d = sphereDims(r), key = d.N;
     if (sprites[key]) return { s: sprites[key], d: d };
     var c = document.createElement("canvas"); c.width = c.height = d.N;
     var x = c.getContext("2d"), im = x.createImageData(d.N, d.N), px = im.data, N = d.N, cc = N / 2, R = d.R, py, pxx;
     for (py = 0; py < N; py++) for (pxx = 0; pxx < N; pxx++) {
-      var nx = (pxx + 0.5 - cc) / R, ny = (py + 0.5 - cc) / R, rr = nx * nx + ny * ny, o = (py * N + pxx) * 4;
-      var dist = Math.sqrt(rr), a = clamp((1 - dist) * R + 0.5, 0, 1);
-      if (a <= 0) continue;
-      var nz = Math.sqrt(Math.max(0, 1 - rr));
-      var l = envC(2 * nz * nx, -2 * nz * ny);
-      var om = 1 - nz, om2 = om * om, F = 0.62 + 0.38 * om2 * om2 * om;
-      var ndh = Math.max(0, nx * HHx + ny * HHy + nz * HHz), sp = Math.pow(ndh, 220) * 1.7;
-      var ao = 0.8 + 0.2 * smooth(-1, 0.1, -ny);
-      var v = (l * F * 0.84 + sp) * ao;
-      px[o] = T(v * 0.97); px[o + 1] = T(v * 1.0); px[o + 2] = T(v * 1.05); px[o + 3] = Math.round(a * 255);
+      var q = shadePx(pxx, py, cc, R), o = (py * N + pxx) * 4; if (!q) continue;
+      var v = (q.v + q.sp) * q.ao;
+      px[o] = T(v * 0.97); px[o + 1] = T(v * 1.0); px[o + 2] = T(v * 1.05); px[o + 3] = Math.round(q.a * 255);
     }
     x.putImageData(im, 0, 0); sprites[key] = c; return { s: c, d: d };
   }
@@ -113,11 +132,8 @@
     var cb = mk(), cs = mk(), cp = mk(), ib = cb.getContext("2d").createImageData(N, N), is = cs.getContext("2d").createImageData(N, N), ip = cp.getContext("2d").createImageData(N, N);
     var pb = ib.data, ps = is.data, pp = ip.data;
     for (py = 0; py < N; py++) for (pxx = 0; pxx < N; pxx++) {
-      var nx = (pxx + 0.5 - cc) / R, ny = (py + 0.5 - cc) / R, rr = nx * nx + ny * ny, o = (py * N + pxx) * 4;
-      var a = clamp((1 - Math.sqrt(rr)) * R + 0.5, 0, 1);
-      if (a <= 0) continue;
-      var nz = Math.sqrt(Math.max(0, 1 - rr)), l = envC(2 * nz * nx, -2 * nz * ny), om = 1 - nz, om2 = om * om, F = 0.62 + 0.38 * om2 * om2 * om;
-      var ndh = Math.max(0, nx * HHx + ny * HHy + nz * HHz), sp = Math.pow(ndh, 220) * 1.7, ao = 0.8 + 0.2 * smooth(-1, 0.1, -ny), v = l * F * 0.84;
+      var q = shadePx(pxx, py, cc, R), o = (py * N + pxx) * 4; if (!q) continue;
+      var a = q.a, v = q.v, sp = q.sp, ao = q.ao;
       pb[o] = T(v * 0.97); pb[o + 1] = T(v); pb[o + 2] = T(v * 1.05); pb[o + 3] = Math.round(a * 255);
       ps[o + 3] = Math.round((1 - Math.pow(ao, 0.5)) * a * 255);
       pp[o] = T(sp * ao * 0.97); pp[o + 1] = T(sp * ao); pp[o + 2] = T(sp * ao * 1.05); pp[o + 3] = Math.round(a * 255);
@@ -133,7 +149,7 @@
   }
   function ballImage(r, phi) {
     var o = chromeParts(r), N = o.d.N;
-    if (ballTmp.width !== N) { ballTmp.width = ballTmp.height = N; }
+    if (ballTmp.width !== N) { ballTmp.width = ballTmp.height = N; ballTmpX.imageSmoothingQuality = "high"; }
     var x = ballTmpX; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, N, N);
     x.translate(N / 2, N / 2); x.rotate(phi); x.drawImage(o.p.b, -N / 2, -N / 2); x.setTransform(1, 0, 0, 1, 0, 0);
     x.drawImage(o.p.s, 0, 0); x.globalCompositeOperation = "lighter"; x.drawImage(o.p.p, 0, 0); x.globalCompositeOperation = "source-over";
@@ -186,43 +202,49 @@
     ctx.strokeStyle = "#d3dadf"; ctx.lineWidth = 1.7; ctx.beginPath(); ctx.arc(cxr, cyr, rr, 0, 7); ctx.stroke();
     ctx.strokeStyle = "rgba(255,255,255,.7)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cxr, cyr, rr, PI * 1.1, PI * 1.6); ctx.stroke();
   }
-  function drawCradle(cr, g, ex) {
-    var i, r = g.r, po = g.po || 1.95, x0 = g.piv[0] - po * r, x1 = g.piv[4] + po * r, yb = g.yb, pw = clamp(r * 0.2, 5, 11), ov = po > 2.5 ? 0.8 : 1.2;
-    var bx0 = x0 - r * (ov + g.extL), bx1 = x1 + r * (ov + g.extR), mid = (bx0 + bx1) / 2, gr;
-    softShadow(mid, yb + BASEH + 4, (bx1 - bx0) * 0.6, 14, 0.75);
-    gr = ctx.createLinearGradient(0, yb, 0, yb + BW * 0.55); gr.addColorStop(0, "#565d63"); gr.addColorStop(1, "#2a2f33");
-    ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(bx0 + BW, yb); ctx.lineTo(bx1 - BW, yb); ctx.lineTo(bx1, yb + BW * 0.55); ctx.lineTo(bx0, yb + BW * 0.55); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = "rgba(226,232,236,.42)"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(bx0 + BW, yb + 0.5); ctx.lineTo(bx1 - BW, yb + 0.5); ctx.stroke();
-    gr = ctx.createLinearGradient(0, yb + BW * 0.55, 0, yb + BASEH); gr.addColorStop(0, "#30363b"); gr.addColorStop(0.5, "#1b1f22"); gr.addColorStop(1, "#0f1112");
-    ctx.fillStyle = gr; ctx.beginPath(); ctx.roundRect(bx0, yb + BW * 0.55, bx1 - bx0, BH, [0, 0, 5, 5]); ctx.fill();
-    ctx.fillStyle = "rgba(255,255,255,.2)"; ctx.fillRect(bx0 + 1, yb + BW * 0.55, bx1 - bx0 - 2, 1);
-    ctx.save(); ctx.shadowColor = "rgba(182,255,42,.55)"; ctx.shadowBlur = 8; ctx.fillStyle = "rgba(182,255,42,.85)"; ctx.fillRect(bx0 + 18, yb + BW * 0.55 + BH * 0.5, bx1 - bx0 - 36, 2); ctx.restore();
+  function drawFrame(g, z, ox, oy, front) {
+    var r = g.r, po = g.po || 1.95, xs = [g.piv[0] - po * r, g.piv[4] + po * r], yT = g.yb + BW * 0.3, pw0 = clamp(r * 0.17, 4.5, 9.5), tops = [], gr;
+    xs.forEach(function (px) {
+      var t = pj(px, g.barY, z, ox, oy), b = pj(px, yT, z, ox, oy), pw = pw0 * t.k;
+      gr = ctx.createLinearGradient(t.x - pw, 0, t.x + pw, 0);
+      if (front) { gr.addColorStop(0, "#15181a"); gr.addColorStop(0.28, "#8a939a"); gr.addColorStop(0.4, "#d0d7dc"); gr.addColorStop(0.7, "#444b51"); gr.addColorStop(1, "#101213"); }
+      else { gr.addColorStop(0, "#0b0d0e"); gr.addColorStop(0.3, "#454c52"); gr.addColorStop(0.42, "#6d767d"); gr.addColorStop(0.72, "#23282b"); gr.addColorStop(1, "#090a0b"); }
+      softShadow(b.x + pw, b.y + 1, pw * 3.2, pw * 0.9, front ? 0.7 : 0.55);
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(t.x - pw, t.y); ctx.lineTo(t.x + pw, t.y); ctx.lineTo(b.x + pw, b.y); ctx.ellipse(b.x, b.y, pw, pw * 0.32, 0, 0, PI, false); ctx.closePath(); ctx.fill();
+      tops.push(t);
+    });
+    var hw = pw0 * 0.62 * tops[0].k, y = tops[0].y;
+    gr = ctx.createLinearGradient(0, y - hw, 0, y + hw);
+    if (front) { gr.addColorStop(0, "#dfe5ea"); gr.addColorStop(0.3, "#8a939a"); gr.addColorStop(0.7, "#30363a"); gr.addColorStop(1, "#0f1112"); }
+    else { gr.addColorStop(0, "#6f787f"); gr.addColorStop(0.35, "#434a50"); gr.addColorStop(1, "#0c0e0f"); }
+    ctx.fillStyle = gr; ctx.fillRect(tops[0].x, y - hw, tops[1].x - tops[0].x, hw * 2);
+    if (front) tops.forEach(function (t) { drawChrome(t.x, t.y, pw0 * 1.1 * t.k); });
+    else tops.forEach(function (t) { ctx.fillStyle = "#4a5157"; ctx.beginPath(); ctx.arc(t.x, t.y, pw0 * 1.02 * t.k, 0, 7); ctx.fill(); });
+  }
+  function frameZ(g) { return 1.5 * g.r; }
+  function drawCradle(cr, g, ex, ox, oy) {
+    var i, r = g.r, po = g.po || 1.95, x0 = g.piv[0] - po * r, x1 = g.piv[4] + po * r, yb = g.yb, ov = g.ov || 1.2, fz = frameZ(g);
+    var bx0 = x0 - r * (ov + g.extL), bx1 = x1 + r * (ov + g.extR), mid = (bx0 + bx1) / 2, yT = yb + BW * 0.3;
+    softShadow(mid, yb + BASEH + 6, (bx1 - bx0) * 0.64, 34, 0.7);
+    drawBox(bx0, bx1, yT, BASEH - BW * 0.3, fz + 0.5 * r, ox, oy, true);
     for (i = 0; i < 5; i++) {
       if (cr.gone[i]) continue;
-      var p = ballPosS(cr, g, i), h = yb - (p.y + r), sa = 0.6 * Math.exp(-h / (g.L * 0.6));
-      softShadow(p.x, yb + BW * 0.22, r * 1.25, r * 0.24, sa);
+      var p = ballPosS(cr, g, i), h = yb - (p.y + r), sa = 0.62 * Math.exp(-h / (g.L * 0.6));
+      softShadow(p.x + r * 0.12, yT, r * 1.25, r * 0.3, sa);
     }
+    drawFrame(g, fz, ox, oy, false);
     for (i = 0; i < 5; i++) {
-      if (cr.gone[i]) { var rp = ex && ex.rope && ex.rope[i]; if (rp) drawRope(rp); continue; }
-      var q = ballPosS(cr, g, i);
-      var sa2 = Math.atan2(q.x - g.piv[i], q.y - g.barY);
-      drawString(g.piv[i], g.barY, Math.hypot(q.x - g.piv[i], q.y - g.barY), sa2, false);
+      var ab = pj(g.piv[i], g.barY, fz, ox, oy), af = pj(g.piv[i], g.barY, -fz, ox, oy);
+      if (cr.gone[i]) { var rp = ex && ex.rope && ex.rope[i]; if (rp) drawRope(rp, [ab, af].map(function (a) { return { x: a.x - g.piv[i], y: a.y - g.barY }; })); continue; }
+      var q = ballPosS(cr, g, i), sa2 = Math.atan2(q.x - g.piv[i], q.y - g.barY);
+      [ab, af].forEach(function (a, k) {
+        ctx.save(); if (!k) ctx.globalAlpha *= 0.6;
+        drawString(a.x, a.y, Math.hypot(q.x - a.x, q.y - a.y), Math.atan2(q.x - a.x, q.y - a.y), false); ctx.restore();
+      });
       drawChromeRot(q.x, q.y, r, -sa2);
     }
   }
-  function drawCradleFront(g) {
-    var r = g.r, po = g.po || 1.95, x0 = g.piv[0] - po * r, x1 = g.piv[4] + po * r, yb = g.yb, pw = clamp(r * 0.2, 5, 11), gr;
-    [x0, x1].forEach(function (px) {
-      var pg = ctx.createLinearGradient(px - pw, 0, px + pw, 0);
-      pg.addColorStop(0, "#15181a"); pg.addColorStop(0.28, "#8a939a"); pg.addColorStop(0.4, "#d0d7dc"); pg.addColorStop(0.7, "#444b51"); pg.addColorStop(1, "#101213");
-      ctx.fillStyle = pg; ctx.fillRect(px - pw, g.barY, pw * 2, yb + BW * 0.3 - g.barY);
-      ctx.fillStyle = "#0c0d0e"; ctx.fillRect(px - pw * 1.5, yb - 2, pw * 3, 5);
-    });
-    gr = ctx.createLinearGradient(0, g.barY - pw * 0.6, 0, g.barY + pw * 0.6);
-    gr.addColorStop(0, "#dfe5ea"); gr.addColorStop(0.3, "#8a939a"); gr.addColorStop(0.7, "#30363a"); gr.addColorStop(1, "#0f1112");
-    ctx.fillStyle = gr; ctx.fillRect(x0, g.barY - pw * 0.6, x1 - x0, pw * 1.2);
-    drawChrome(x0, g.barY, pw * 1.05); drawChrome(x1, g.barY, pw * 1.05);
-  }
+  function drawCradleFront(g, ox, oy) { drawFrame(g, -frameZ(g), ox, oy, true); }
 
   /* drag: grab any ball, even mid-swing. A held ball is kinematic: it pushes, blocks or throws the others. Two fingers hold two balls. */
   var drags = {};
@@ -243,7 +265,7 @@
     var a0 = Math.atan2(x - ox - g.piv[i], Math.max(10, y - oy - g.barY));
     drags[pid] = { cr: cr, g: g, ox: ox, oy: oy, i: i, off: cr.th[i] - a0, x0: x, moved: false };
     cr.hold[i] = true; cr.tgt[i] = cr.th[i];
-    touched = true; quiet = 0; stage.style.cursor = "grabbing";
+    quiet = 0; stage.style.cursor = "grabbing";
     if (cr === C) { gArm = false; gClacks = 0; gReady = null; }
     return true;
   }
@@ -297,16 +319,17 @@
       }
     }
   };
-  function strokeRope(pts, ox) {
-    ctx.beginPath(); ctx.moveTo(pts[0].x + ox, pts[0].y);
-    for (var i = 1; i < pts.length - 1; i++) ctx.quadraticCurveTo(pts[i].x + ox, pts[i].y, (pts[i].x + pts[i + 1].x) / 2 + ox, (pts[i].y + pts[i + 1].y) / 2);
-    var l = pts[pts.length - 1]; ctx.lineTo(l.x + ox, l.y); ctx.stroke();
+  function strokeRope(pts, ox, a) {
+    var n = pts.length - 1, i, q; ctx.beginPath();
+    for (i = 0; i <= n; i++) { q = Math.pow(1 - i / n, 1); if (i) ctx.lineTo(pts[i].x + ox + a.x * q, pts[i].y + a.y * q); else ctx.moveTo(pts[i].x + ox + a.x * q, pts[i].y + a.y * q); }
+    ctx.stroke();
   }
-  function drawRope(rp) {
+  function drawRope(rp, offs) {
     var p = rp.p; ctx.lineCap = "round"; ctx.lineJoin = "round";
-    ctx.strokeStyle = "rgba(0,0,0,.5)"; ctx.lineWidth = 2; strokeRope(p, 2.4);
-    ctx.strokeStyle = "rgba(196,203,209,.72)"; ctx.lineWidth = 1.2; strokeRope(p, -0.6);
-    ctx.strokeStyle = "rgba(120,128,134,.45)"; ctx.lineWidth = 1; strokeRope(p, 1.6);
+    offs.forEach(function (a, k) {
+      ctx.strokeStyle = "rgba(0,0,0,.5)"; ctx.lineWidth = 2; strokeRope(p, 2.4, a);
+      ctx.strokeStyle = k ? "rgba(204,211,217,.78)" : "rgba(150,158,165,.5)"; ctx.lineWidth = k ? 1.3 : 1; strokeRope(p, -0.6, a);
+    });
     var e = p[rp.n], f = p[rp.n - 2]; drawRing(e.x, e.y, Math.atan2(e.x - f.x, e.y - f.y));
   }
   var ropeG = null, ropeC = null;
@@ -349,10 +372,10 @@
   /* ---------- scale geometry (scale scene space) ---------- */
   var SG = null, TW = [1, 1.45, 2.0, 2.7], AN = [0, 5, 10, 15].map(function (a) { return a * PI / 180; });
   var TIERS = [
-    { you: "A busy season", us: "Foundations", line: "One clean set of books and a monthly look." },
-    { you: "A full calendar", us: "Financial operations", line: "Monthly close. A cash calendar. Bills on a rhythm." },
-    { you: "A tour, a venue, a label", us: "Embedded partner", line: "A budget for every event, and a yes or no before you sign." },
-    { you: "A raise, a sale", us: "Strategic CFO", line: "Deals, diligence, structure and fundraising prep." }
+    { you: "Getting started", us: "Foundations", line: "Building legal and financial structure from the ground up." },
+    { you: "Rising star", us: "Optimized operations", line: "Setting up the structures to support your growth." },
+    { you: "Industry leading", us: "Strategic CFO", line: "Helping you expand your solo operation into a profitable business." },
+    { you: "Global phenom", us: "Partner in crime", line: "Working together to achieve what once felt impossible." }
   ];
   function plateL(a) { return { x: SG.cx - SG.half * Math.cos(a), y: SG.beamY - SG.half * Math.sin(a) + SG.str }; }
   function plateR(a) { return { x: SG.cx + SG.half * Math.cos(a), y: SG.beamY + SG.half * Math.sin(a) + SG.str }; }
@@ -519,7 +542,7 @@
     var r = null, any = null, q, k;
     for (q = 0; q <= 40 && !r; q++) { k = 0.15 + q * 0.1; var o = dumpSim(k); if (o && small && -o.clr.vx < 300 * scl) continue; if (o && o.back === 0 && (!any || o.rim < any.rim)) any = o; if (o && o.back === 0 && o.rim === 0 && o.clr.t < 2.2) r = o; }
     if (!r) r = any || dumpSim(3);
-    var cl = r.clr, Hdrop = (small ? 0.95 : 1.05) * H, yLand = cl.y + Hdrop, i;
+    var cl = r.clr, Hdrop = (small ? 0.95 : 1.9) * H, yLand = cl.y + Hdrop, i;
     var tl = (-cl.vy + Math.sqrt(cl.vy * cl.vy + 2 * G * Hdrop)) / G, vE = -Math.min(Math.abs(cl.vx), (small ? 48 : 28) * scl), tau = 0.3;
     // the throw must carry the ball past the platform's left end (and clear of it) before it drops below the platform top
     var xEdge = SXw + SG.cx - SG.pl - 1.7 * rb, uG = (-cl.vy + Math.sqrt(cl.vy * cl.vy + 2 * G * Math.max(1, SYw + SG.pTop - rb - cl.y))) / G, vcap = (small ? 48 : 28) * scl;
@@ -535,7 +558,7 @@
     var capX = xLand + vxB * tUp;
     CXo = xLand - (GC.piv[4] + landR); CYo = yLand + rb - GC.yb;
     var yBar = CYo + GC.barY, uB = (-cl.vy + Math.sqrt(Math.max(0, cl.vy * cl.vy + 2 * G * (yBar - cl.y)))) / G, drift = Math.max(0, fx(Math.min(uB, tl)) - xLand);
-    GC.po = Math.max(small ? 4.13 : 1.95, (landR + drift + rb + clamp(rb * 0.2, 5, 11) + 9) / rb); GC.extR = 0;
+    GC.po = small ? 2.2 : Math.max(1.95, (landR + drift + rb + clamp(rb * 0.2, 5, 11) + 9) / rb); GC.ov = small ? 0.7 : 0.8; GC.extR = 0;
     var tLand = cl.t + tl, tCap = tLand + tUp;
     DP = { dt: r.dt, A: r.A, PS: r.PS, WR: r.WR, SX: r.SX, BX: r.BX, BY: r.BY, tStop: r.tStop, tSep: r.tSep, clr: cl, xLand: xLand, yLand: yLand, tLand: tLand, vyL: vyL, vE: vE, tau: tau,
       vxB: vxB, vyB: vyB, eB: vyB / vyL, capX: capX, tCap: tCap, thCap: th, omCap: vxB / (GC.L * Math.cos(th)), tEnd: tCap + 1.2 };
@@ -550,11 +573,48 @@
   }
 
   /* ---------- layout ---------- */
+  var DPRMAX = 3, QL = 0;
+  function sizeCanvases() {
+    dpr = DPRQ ? +DPRQ : Math.min(window.devicePixelRatio || 1, DPRMAX);
+    var obj = OB && window.Objects3.ready();
+    [cv, cvb].forEach(function (c) { var idle = obj && c === cv; c.width = idle ? 1 : Math.round(W * dpr); c.height = idle ? 1 : Math.round(H * dpr); });
+    [ctx, ctxB, ballTmpX, blurX].forEach(function (x) { x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "high"; });
+    sprites = {}; parts = {};
+    if (GL3) window.Ground.size(W, H, Math.min(dpr, [2, 1.5, 1][QL]));
+    if (OB) window.Objects3.size(W, H, Math.min(dpr, [2.5, 2, 1.5][QL]));
+  }
+
+  /* ---------- depth. z = 0 is the ball's plane, so layout, physics and hit testing never see any of this; everything in
+     front of it or behind it is projected toward one eye, which leans with the camera and the pointer. ---------- */
+  var PF = 1000, HZ = 0.44, EX = 0, EY = 0, eVX = 0, eVY = 0, eCx = null, ptr = { x: 0, y: 0 };
+  function eyeY() { return ST.cy + (HZ - 0.5) * H / ST.z + EY; }
+  function pj(x, y, z, ox, oy) { var k = PF / (PF + z), vx = ST.cx + EX - ox, vy = eyeY() - oy; return { x: vx + (x - vx) * k, y: vy + (y - vy) * k, k: k }; }
+  function eyeStep(dt) {
+    if (reduce || dt <= 0) return;
+    var v = eCx === null ? 0 : clamp((ST.cx - eCx) / dt, -1.4 * W, 1.4 * W), w = 2.6; eCx = ST.cx;
+    var tx = 0.09 * v + ptr.x * 0.1 * W + 0.02 * W * Math.sin(tPulse * 0.31), ty = ptr.y * 0.03 * H + 0.006 * H * Math.sin(tPulse * 0.23 + 1);
+    eVX += (w * w * (tx - EX) - 2 * w * eVX) * dt; EX += eVX * dt; eVY += (w * w * (ty - EY) - 2 * w * eVY) * dt; EY += eVY * dt;
+  }
+  window.addEventListener("pointermove", function (e) { if (e.pointerType === "mouse") { ptr.x = e.clientX / W * 2 - 1; ptr.y = e.clientY / H * 2 - 1; } });
+  function quad(a, b, c, d) { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.closePath(); }
+  function edge(a, b, col, w) { ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
+  function drawBox(x0, x1, yT, h, d, ox, oy, inlay) {
+    var A = pj(x0, yT, -d, ox, oy), B1 = pj(x1, yT, -d, ox, oy), C1 = pj(x1, yT, d, ox, oy), D1 = pj(x0, yT, d, ox, oy);
+    var a = pj(x0, yT + h, -d, ox, oy), b = pj(x1, yT + h, -d, ox, oy), c = pj(x1, yT + h, d, ox, oy), e = pj(x0, yT + h, d, ox, oy), vx = ST.cx + EX - ox, gr;
+    if (vx < x0) { quad(A, D1, e, a); ctx.fillStyle = "#23282c"; ctx.fill(); edge(A, D1, "rgba(226,232,236,.3)", 1); }
+    if (vx > x1) { quad(B1, C1, c, b); ctx.fillStyle = "#0b0d0e"; ctx.fill(); edge(B1, C1, "rgba(226,232,236,.18)", 1); }
+    if (A.y > D1.y) {
+      gr = ctx.createLinearGradient(A.x, D1.y, B1.x * 0.4 + A.x * 0.6, A.y); gr.addColorStop(0, "#191d20"); gr.addColorStop(0.55, "#353b40"); gr.addColorStop(1, "#23282b");
+      quad(A, B1, C1, D1); ctx.fillStyle = gr; ctx.fill(); edge(D1, C1, "rgba(226,232,236,.16)", 1);
+    }
+    gr = ctx.createLinearGradient(0, A.y, 0, a.y); gr.addColorStop(0, "#30363b"); gr.addColorStop(0.45, "#1b1f22"); gr.addColorStop(1, "#0d0f10");
+    quad(A, B1, b, a); ctx.fillStyle = gr; ctx.fill(); edge(A, B1, "rgba(232,238,242,.5)", 1.2);
+    if (inlay) { ctx.save(); ctx.shadowColor = "rgba(182,255,42,.55)"; ctx.shadowBlur = 8; ctx.fillStyle = "rgba(182,255,42,.85)"; ctx.fillRect(A.x + 18, A.y + (a.y - A.y) * 0.5, B1.x - A.x - 36, 2); ctx.restore(); }
+  }
   var cardA = $("#cardA"), cardB = $("#cardB"), cardC = $("#cardC"), twoH = $("#twoH");
   function layout() {
-    W = stage.clientWidth; H = stage.clientHeight; dpr = DPRQ ? +DPRQ : Math.min(window.devicePixelRatio || 1, 2);
-    [cv, cvb].forEach(function (c) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); });
-    sprites = {}; parts = {};
+    W = stage.clientWidth; H = stage.clientHeight;
+    sizeCanvases();
     small = W < 700; var i;
     rb = clamp(W * (small ? 0.056 : 0.04), 18, 50); scl = H / 720; G = 1150 * scl; Gf = G;
     xA = W * (small ? 0.26 : 0.3); floorY = H * (small ? 0.75 : 0.77); camDY = floorY - H * (small ? 0.72 : 0.74); HS = small ? 0.7 : 1;
@@ -562,7 +622,7 @@
     for (i = 0; i < 7; i++) CP[i] = W + xA + i * dsp;
     for (i = 0; i < 6; i++) bumpC[i] = CP[i] + dsp / 2;
     Lr = Math.max(0.85 * W, 0.65 * H); rampS = CP[6] + 0.1 * W; rampE = rampS + Lr; Dd = Math.min(0.62 * H, 0.5 * Lr); Rr = -0.2 * H;
-    SG = { cx: W / 2, half: W / 2 - xA, beamY: H * (small ? 0.48 : 0.38), str: H * (small ? 0.28 : 0.3), ph: rb * 2.6, bottom: H * (small ? 0.9 : 0.92) };
+    SG = { cx: W / 2, half: W / 2 - xA, beamY: H * (small ? 0.48 : 0.41), str: H * (small ? 0.28 : 0.275), ph: rb * 2.6, bottom: H * (small ? 0.89 : 0.865) };
     SG.pl = small ? W / 2 : SG.half + 1.15 * SG.ph; SG.pTop = SG.bottom + 23;
     var gBot = gTop.offsetTop + gTop.offsetHeight;
     GG = mkGeom(W / 2, Math.max(gBot + H * (small ? 0.08 : 0.06), H * 0.3), floorY - BASEH, 0.55, W);
@@ -573,13 +633,20 @@
       if (ch0.scrollWidth > room0) ch0.style.fontSize = Math.floor(cf0 * room0 / ch0.scrollWidth) + "px";
     }
     var ctBot = small ? ctText.offsetTop + ctText.offsetHeight : 0;
-    GC = small ? mkGeom(W * 0.5, Math.max(ctBot + H * 0.05, H * 0.5), H * 0.93, 1.6, W) : mkGeom(W * 0.3, H * 0.28, H * 0.82, 2.0, W);
+    GC = small ? mkGeom(W * 0.5, Math.max(ctBot + H * 0.04, H * 0.47), H * 0.93, 1.6, W) : mkGeom(W * 0.3, H * 0.245, H * 0.82, 2.0, W);
     C.cap = GG.maxA + 0.06; C2.cap = GC.maxA + 0.06; C2.k = 10;
     buildLaunch(); buildDump();
+    PF = 1.4 * H; HZ = small ? 0.46 : 0.44; eCx = null;
+    if (GL3) {
+      var hx0 = -3 * W, hx1 = rampE + BK.len, hs = Math.max(4, (hx1 - hx0) / (window.Ground.maxHeights() - 2)), hn = Math.ceil((hx1 - hx0) / hs) + 1, ha = new Float32Array(hn);
+      for (i = 0; i < hn; i++) ha[i] = terrH(hx0 + i * hs);
+      window.Ground.heights(0, ha, hx0, hs);
+      placeLands();
+    }
     if (!small) {
       // the closing line sits clear of the final cradle's right post, and shrinks to fit if it must
       var ch = $("h2", ctText), cl0 = Math.max(W * 0.55, GC.piv[4] + (GC.po + 0.25) * rb + 0.035 * W); ctText.style.left = cl0 + "px"; if (!ch.dataset.fs) ch.dataset.fs = ch.style.fontSize; ch.style.fontSize = ch.dataset.fs;
-      var cf = parseFloat(getComputedStyle(ch).fontSize), room = W - cl0 - 56; ch.style.whiteSpace = "nowrap";
+      var cf = parseFloat(getComputedStyle(ch).fontSize), room = W - cl0 - 84; ch.style.whiteSpace = "nowrap";
       if (ch.scrollWidth > room) ch.style.fontSize = Math.floor(cf * room / ch.scrollWidth) + "px";
     }
     var sc = reduce ? 0.5 : 1;
@@ -590,14 +657,31 @@
     var cw = small ? W * 0.84 : W * 0.195, cds = [cardA, cardB, cardC];
     cds.forEach(function (c) { c.style.width = cw + "px"; });
     if (small) {
-      var top = twoH.parentNode.offsetTop + twoH.offsetHeight + 18;
-      cds.forEach(function (c) { c.style.left = W * 0.08 + "px"; c.style.top = top + "px"; top += c.offsetHeight + 10; });
+      var top = twoH.parentNode.offsetTop + twoH.offsetHeight + 14;
+      cds.forEach(function (c) { c.style.left = W * 0.08 + "px"; c.style.top = top + "px"; top += c.offsetHeight + 8; });
     } else {
       var mh = 0; cds.forEach(function (c) { c.style.minHeight = ""; mh = Math.max(mh, c.offsetHeight); });
       cds.forEach(function (c, k) { c.style.minHeight = mh + "px"; c.style.left = W * (0.3 + 0.2225 * k) + "px"; c.style.top = H * 0.16 + "px"; });
     }
     [[vScale, SXw, SYw], [vContact, CXo, CYo]].forEach(function (a) { a[0].style.left = a[1] + "px"; a[0].style.top = a[2] + "px"; a[0].style.width = W + "px"; a[0].style.height = H + "px"; });
     SW.L.hx = null; SW.R.hx = null;
+  }
+
+  // the scale stands on a mountaintop with a cliff at its left end, where the ball is thrown off; the last cradle stands on the valley floor
+  var LS = null, LC = null;
+  function placeLands() {
+    var a = SG.cx - SG.pl + SXw - 0.1 * rb, b = SG.cx + SG.pl + SXw + 0.6 * rb, cb = onBase(GC, CXo, CYo), n = 1400, st = 4 * W / n, A = new Float32Array(n), B = new Float32Array(n), i, x, t, y = 0;
+    for (i = 0; i < n; i++) {
+      x = SXw - 1.5 * W + i * st; t = x - b;
+      if (t > 0) A[i] = 0.1 * H * smooth(0, 0.3 * W, t) + 0.03 * H * Math.sin(t / (0.16 * W)) * smooth(0.1 * W, 0.5 * W, t);
+      x = CXo - 1.5 * W + i * st; t = x > cb.x1 ? x - cb.x1 - 0.8 * rb : cb.x0 - 0.8 * rb - x;
+      if (t > 0) B[i] = 0.12 * H * (1 - Math.cos(t / Math.max(0.11 * W, 0.19 * H))) * 0.5;
+    }
+    for (i = Math.floor((a - SXw + 1.5 * W) / st); i >= 0; i--) { t = a - (SXw - 1.5 * W + i * st); y -= st * 4.2 * smooth(0, 0.9 * rb, t); A[i] = Math.max(-2 * H, y); }
+    window.Ground.heights(1, A, SXw - 1.5 * W, st); window.Ground.heights(2, B, CXo - 1.5 * W, st);
+    LS = { i: 1, floorY: SYw + SG.pTop + BASEH, skew: 0.8, relief: 1, line: 0.35, base: { x0: a, x1: b - 0.6 * rb, d: 1.5 * rb } };
+    LC = { i: 2, floorY: CYo + GC.yb + BASEH, skew: 0.34, relief: 1.25, line: 0.35, base: cb };
+    LS.lipY = LS.floorY; LC.lipY = LC.floorY;
   }
 
   // Reaction mirrors action: white action top left, green reaction in the right column (as Your move / Our move on the
@@ -716,7 +800,7 @@
   var FLG = 1.3;
   function rockAmp() { return (small ? 0.22 : 0.16) * rb / dsp; }
   function inWell(e, v, te, tv) { if (zone === 0 && !reduce) return (e * v >= 0 && Math.sqrt(e * e + v * v / (RW * RW)) < 2.2 * rockAmp()) || (Math.abs(e) < 0.0015 && Math.abs(v) < 0.012); return Math.abs(e) < te && Math.abs(v) < tv; }
-  var eng = 0, pend = 0, vtg = 0, rockT = 0, zArm = true, NOIN = { eng: 0, trk: 0, vt: 0 };
+  var eng = 0, pend = 0, vtg = 0, rockT = 0, NOIN = { eng: 0, trk: 0, vt: 0 };
   var B = { x: 0, v: 0, a: 0, air: false, ax: 0, ay: 0, avx: 0, avy: 0, ent: false, dir: 1, hit: 0 };
   var CF = { on: false, x: 0, y: 0, vx: 0, vy: 0 };
   function clk() { return MAN ? tSim : performance.now() / 1000; }
@@ -843,22 +927,91 @@
     if (n < 7) { jump(6); return; }
     X = Tg = n; V = 0; A = 0; ctl = "rest"; B.air = false; pend = 0;
   }
-  function wheelIn(d) {
-    if (mode !== "site" || veilOn) return;
-    var now = clk(), gap = now - lastWheel; lastWheel = now;
-    if (needFresh) { if (gap > 0.22) needFresh = false; else return; }
-    if (cine || touching || !d) return;
-    if (zone === 1) { if (gap > 0.3) { zArm = true; zAcc = 0; } zAcc += d; if (zArm && Math.abs(zAcc) > 24) { zArm = false; tierStep(zAcc > 0 ? 1 : -1); } return; }
-    var dir = d > 0 ? 1 : -1, m = Math.min(Math.abs(d), 120);
-    if (!inputTick(dir, m / 110)) return;
-    var vv = V + pend, k = 0.34 * m / 100;
-    pend += dir * vv > 0 ? dir * k * Math.max(0, 1 - dir * vv / VIN) : dir * k * 1.6;
-    eng = 1; tau = clamp(tau + dir * m / 220, -1, 1);
+  /* A wheel or trackpad scroll works like a swipe: one push rolls the ball one stop, however hard the push. A trackpad
+     keeps sending events after the fingers lift; that fading tail is ignored. A fresh push, or a steady scroll that is
+     not fading, earns the next stop once the ball is over the hill. */
+  var PACE = 2.0, WGT = 0.06, WG = { t: -9, L: 0, S: 0, dir: 0, acc: 0, used: false, at: -9, lo: 0 }, want = { dir: 0, until: -9, sus: false }, pendT = 0.07;
+  function wheelPush(d, now) {
+    var dir = d > 0 ? 1 : -1, m = Math.min(Math.abs(d), 240), gap = now - WG.t, need = zone === 2 || (zone === 0 && dir > 0 && X > 5.88) ? 60 : 24;
+    if (dir !== WG.dir && gap < 0.2 && m < 3) return 0;
+    if (dir !== WG.dir || gap > 0.2) { if (WG.used || dir !== WG.dir || gap > 0.7) WG.acc = 0; WG.used = false; WG.L = WG.S = m; WG.dir = dir; }
+    else {
+      // L is the scroll rate now, S its average over the last half second: in a fading tail L always sits below S
+      var g = Math.max(gap, 0.004), e = Math.exp(-g / WGT);
+      WG.L = WG.L * e + m * (1 - e) * WGT / g; WG.S += (WG.L - WG.S) * (1 - Math.exp(-g / 0.5));
+    }
+    WG.t = now;
+    var age = now - WG.at, fresh = 0;
+    if (!WG.used) { WG.acc += m; if (WG.acc >= need) { WG.used = true; fresh = 1; } }
+    else if (age < 0.2) WG.lo = Math.max(WG.lo, WG.L);
+    else {
+      if (age > 0.35 && WG.L > 1.8 * WG.lo + 8) fresh = 1;
+      else if (age > 0.9 && WG.L > 0.92 * WG.S) fresh = 2;
+      WG.lo = Math.min(WG.lo, WG.L);
+    }
+    if (fresh === 1) { WG.at = now; WG.lo = WG.L; }
+    return fresh;
   }
-  var lastWheel = -9, td = null, zAcc = 0;
+  function wheelIn(d, at) {
+    if (mode !== "site" || veilOn || !d) return;
+    var now = at || clk(), gap = now - lastWheel, dir = d > 0 ? 1 : -1, f = wheelPush(d, now); lastWheel = now;
+    if (needFresh) { if (gap > 0.22 || f === 1) needFresh = false; else return; }
+    if (cine || touching) return;
+    if (zone === 1) { if (f === 1) tierStep(dir); return; }
+    lastIn = clk(); hideCue();
+    if (f) { want.dir = dir; want.sus = f === 2; want.until = clk() + 0.35; }
+    else if (!WG.used && zone === 0 && ctl !== "gov") { pend += dir * 0.0016 * Math.min(Math.abs(d), 24); }
+  }
+  // the stop a push is asking for, or null while the ball is still on its way to the last one
+  function wantStop() {
+    var dir = want.dir, thr = want.sus ? 0.12 : V * dir < -0.05 ? 0.2 : 0.45;
+    if (B.air || (B.ent && X < -0.45)) return null;
+    if (dir > 0 && X > 5.88) return want.sus && ctl !== "rest" ? null : 7;
+    var n = dir > 0 ? Math.ceil(X + thr) : Math.floor(X - thr);
+    if (ctl === "free" && !B.ent && n === aimN && V * dir > 0.05) return null;
+    return n > 6 ? null : n;
+  }
+  var aimN = -1;
+  function takeWant() {
+    if (!want.dir) return;
+    if (clk() > want.until || cine || touching) { want.dir = 0; return; }
+    if (zone === 2) { if (want.dir < 0) jump(10); want.dir = 0; return; }
+    if (zone !== 0) { want.dir = 0; return; }
+    var n = wantStop(), dir = want.dir; if (n === null) return;
+    want.dir = 0; WG.at = WG.t;
+    if (n > 6) { startCine(6, 1); return; }
+    if (n < 0) return;
+    lastDir = dir; B.ent = false; aimN = n;
+    var v = aim(n, dir);
+    if (v === null) { Tg = n; ctl = "gov"; vCap = 0.9; pend = 0; return; }
+    ctl = "free"; pend = v - V; pendT = 0.12; eng = 1; tau = dir * 0.8;
+  }
+  // roll a stand-in ball at a range of speeds and keep the one that settles on stop n nearest the wanted pace
+  function aim(n, dir) {
+    var best = null, bs = 1e9, goal = PACE * Math.abs(n - X), T = [], v, i, s;
+    for (i = 0; i < 16; i++) T.push(tryRoll(n, dir, dir * (0.36 + 0.06 * i)));
+    for (i = 0; i < 16; i++) {
+      if (T[i] < 0) continue;
+      s = Math.abs(T[i] - goal) + (i > 0 && T[i - 1] < 0 ? 0.35 : 0) + (i < 15 && T[i + 1] < 0 ? 0.35 : 0);
+      if (s < bs) { bs = s; best = dir * (0.36 + 0.06 * i); }
+    }
+    return best;
+  }
+  function tryRoll(n, dir, v) {
+    var o = { x: X, v: V, a: A, air: false, ax: 0, ay: 0, avx: 0, avy: 0, ent: false, dir: dir, hit: 0 }, p = v - V, inp = { eng: 1, trk: 0, vt: 0 }, h = 1 / 120, i, tk;
+    for (i = 0; i < 540; i++) {
+      inp.eng *= Math.exp(-h * 10);
+      if (!o.air && p) { tk = p * (1 - Math.exp(-h / 0.12)); p -= tk; o.v += tk; }
+      physStep(o, h, 0, inp);
+      if ((o.x - n) * dir > -0.02) return Math.abs(o.v) < 0.4 && !o.air ? i * h : -1;
+      if (i > 40 && o.v * dir < 0 && Math.abs(o.x - n) > 0.3) return -1;
+    }
+    return -1;
+  }
+  var lastWheel = -9, td = null;
   function touchStart(x, y) {
     if (mode !== "site" || cine || veilOn) return false;
-    touching = true; needFresh = false; hideCue();
+    touching = true; needFresh = false; hideCue(); want.dir = 0; pendT = 0.07;
     td = { x0: x, y0: y, ax: 0, last: 0, t: clk(), vel: 0 };
     return true;
   }
@@ -890,6 +1043,7 @@
   }
   function stepZone(dt) {
     var trk = 0;
+    takeWant(); if (cine) return;
     if (ctl !== "rest") rockT = 0;
     if (td && td.ax) {
       if (clk() - (td.mv || 0) > 0.05) td.vel *= Math.exp(-dt * 12);
@@ -924,7 +1078,7 @@
     else {
       ctl = "free"; B.x = X; B.v = V; B.a = A;
       var n = Math.max(1, Math.ceil(dt / (1 / 240))), h = dt / n, i, inp = { eng: eng, trk: trk, vt: vtg };
-      if (pend && !B.air) { var tk = pend * (1 - Math.exp(-dt / 0.07)); if (Math.abs(pend) < 0.004) tk = pend; pend -= tk; B.v = clamp(B.v + tk, -VMAX, VMAX); }
+      if (pend && !B.air) { var tk = pend * (1 - Math.exp(-dt / pendT)); if (Math.abs(pend) < 0.004) tk = pend; pend -= tk; B.v = clamp(B.v + tk, -VMAX, VMAX); }
       for (i = 0; i < n; i++) physStep(B, h, zone, inp);
       if (B.hit) { click(clamp(B.hit / (420 * scl), 0.15, 0.9)); B.hit = 0; }
       X = B.x; V = B.v; A = B.a;
@@ -955,12 +1109,15 @@
   var capT = -9;
   C2.gone[4] = true;
 
+  // a confirmed booking gives the last cradle one push
+  window.addEventListener("eo:booked", function () { if (captured && !reduce) C2.om[0] = -Math.sqrt(2 * C2.k * (1 - Math.cos(Math.min(0.6, GC.maxA)))); });
+
   /* ---------- input ---------- */
   window.addEventListener("wheel", function (e) {
     e.preventDefault();
     var d = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
     d *= e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? H : 1;
-    wheelIn(d);
+    wheelIn(d, MAN ? 0 : e.timeStamp / 1000);
   }, { passive: false });
   window.addEventListener("keydown", function (e) {
     var k = e.key, dir = 0;
@@ -993,13 +1150,12 @@
     }
   }
   function pUp(pid) { if (grabUp(pid)) return; if (pid === scrollPid) { scrollPid = null; touchEnd(); } }
-  stage.addEventListener("pointerdown", function (e) { if (pDown(e.pointerId, e.clientX, e.clientY, e.pointerType)) { try { stage.setPointerCapture(e.pointerId); } catch (_) {} e.preventDefault(); } });
+  stage.addEventListener("pointerdown", function (e) { if (e.target.closest("a")) return; if (pDown(e.pointerId, e.clientX, e.clientY, e.pointerType)) { try { stage.setPointerCapture(e.pointerId); } catch (_) {} e.preventDefault(); } });
   stage.addEventListener("pointermove", function (e) { pMove(e.pointerId, e.clientX, e.clientY, e.pointerType); });
   stage.addEventListener("pointerup", function (e) { pUp(e.pointerId); });
   stage.addEventListener("pointercancel", function (e) { pUp(e.pointerId); });
-  $("#skip").addEventListener("click", function (e) { e.preventDefault(); touched = true; launch(true); });
+  $("#skip").addEventListener("click", function (e) { e.preventDefault(); launch(true); });
   $("#brand").addEventListener("click", function (e) { e.preventDefault(); jump(0); });
-  $("#cta").addEventListener("click", function (e) { e.preventDefault(); jump(11); });
   var cueEl = $("#cue"), cueHidden = false;
   function hideCue() { if (!cueHidden) { cueHidden = true; cueEl.classList.add("off"); } }
 
@@ -1047,10 +1203,10 @@
       ropeC.step(dt, pull, reduce ? 0 : 16 * Math.sin(tPulse * 0.9) + 7 * Math.sin(tPulse * 1.7 + 2));
     }
     if (mode === "gate") {
-      // before anyone touches it the row just breathes: a slow sway far too small to clack
-      var swOn = !touched && !gArm && !anyDrag() && !reduce ? 1 : 0, si;
+      // until a ball is pulled the row drifts together, a couple of degrees: the only hint that it moves. Too slow to clack
+      var swOn = !gArm && !anyDrag() && !reduce ? 1 : 0, si;
       swayK += (swOn - swayK) * (1 - Math.exp(-dt / 1.6));
-      for (si = 0; si < 5; si++) SWX[si] = swayK * (0.1 * Math.sin(0.83 * tPulse + 1.9 * si) + 0.05 * Math.sin(1.47 * tPulse + 1.1 + 2.6 * si) + 0.03 * Math.sin(2.1 * tPulse + 0.7 * si * si));
+      for (si = 0; si < 5; si++) SWX[si] = swayK * (0.17 * Math.sin(1.3 * tPulse - 0.22 * si) + 0.04 * Math.sin(2.1 * tPulse + 0.5 - 0.3 * si));
       C.ext = SWX; C.step(dt);
       var mo = 0, mt = 0, i;
       for (i = 0; i < 5; i++) { mo = Math.max(mo, Math.abs(C.om[i])); mt = Math.max(mt, Math.abs(C.th[i])); }
@@ -1067,6 +1223,7 @@
       gate.style.opacity = (1 - clamp(E3(w) * 2.6, 0, 1)).toFixed(3);
       if (GFt >= GF.tAir) { var rem = GFt - GF.tAir; handoff(); siteUpdate(rem); }
     } else siteUpdate(dt);
+    eyeStep(dt);
   }
   function siteUpdate(dt) {
     if (cine) {
@@ -1121,11 +1278,29 @@
   var DUST = [], soft = document.createElement("canvas");
   (function () {
     var s = 777, i; function rnd() { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }
-    for (i = 0; i < 70; i++) DUST.push({ x: rnd(), y: rnd(), p: 0.12 + rnd() * 0.5, r: 0.8 + rnd() * 2.2, a: 0.05 + rnd() * 0.14 });
-    for (i = 0; i < 14; i++) DUST.push({ x: rnd(), y: rnd(), p: 0.06 + rnd() * 0.1, r: 12 + rnd() * 26, a: 0.03 + rnd() * 0.035, soft: true });
+    for (i = 0; i < 26; i++) DUST.push({ x: rnd(), y: rnd(), p: 0.12 + rnd() * 0.5, r: 1.6 + rnd() * 2.4, a: 0.08 + rnd() * 0.14, soft: true });
+    for (i = 0; i < 14; i++) DUST.push({ x: rnd(), y: rnd(), p: 0.06 + rnd() * 0.1, r: 14 + rnd() * 30, a: 0.018 + rnd() * 0.022, soft: true });
     soft.width = soft.height = 64; var x = soft.getContext("2d"), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
     g.addColorStop(0, "rgba(200,210,216,1)"); g.addColorStop(1, "rgba(200,210,216,0)"); x.fillStyle = g; x.fillRect(0, 0, 64, 64);
   })();
+  var AMB = [
+    { x: 0.2, y: 0.16, r: 0.95, a: 0.06, c: "206,214,222", ox: 0.16, oy: 0.1, w: 0.21, ph: 0, px: 0.22, py: 0.12 },
+    { x: 0.84, y: 0.58, r: 0.8, a: 0.05, c: "150,168,188", ox: 0.12, oy: 0.14, w: 0.16, ph: 2.1, px: -0.3, py: 0.18 },
+    { x: 0.5, y: 1.02, r: 0.75, a: 0.03, c: "226,231,235", ox: 0.22, oy: 0.05, w: 0.12, ph: 4.2, px: 0.15, py: -0.1 }
+  ], ambC = document.createElement("canvas"), ambX = ambC.getContext("2d");
+  function drawAmbient() {
+    var aw = Math.max(32, Math.round(W / 8)), ah = Math.max(32, Math.round(H / 8)), M = Math.max(aw, ah);
+    if (ambC.width !== aw || ambC.height !== ah) { ambC.width = aw; ambC.height = ah; }
+    var t = reduce ? 0 : tPulse, sx = Math.sin(ST.cx / (W * 2.6)), sy = Math.sin(ST.cy / (H * 2.2));
+    ambX.globalCompositeOperation = "source-over"; ambX.clearRect(0, 0, aw, ah); ambX.globalCompositeOperation = "lighter";
+    AMB.forEach(function (g) {
+      var cx = aw * (g.x + g.ox * Math.sin(t * g.w + g.ph) + g.px * sx), cy = ah * (g.y + g.oy * Math.cos(t * g.w * 0.8 + g.ph) + g.py * sy), R = M * g.r;
+      var gr = ambX.createRadialGradient(cx, cy, 0, cx, cy, R);
+      gr.addColorStop(0, "rgba(" + g.c + "," + g.a + ")"); gr.addColorStop(0.4, "rgba(" + g.c + "," + (g.a * 0.42).toFixed(3) + ")"); gr.addColorStop(1, "rgba(" + g.c + ",0)");
+      ambX.fillStyle = gr; ambX.fillRect(0, 0, aw, ah);
+    });
+    ctxB.setTransform(dpr, 0, 0, dpr, 0, 0); ctxB.drawImage(ambC, 0, 0, W, H);
+  }
   function drawDust() {
     ctxB.setTransform(dpr, 0, 0, dpr, 0, 0);
     var mw = W * 1.4, mh = H * 1.4;
@@ -1139,9 +1314,23 @@
   }
   function hash(i) { var x = Math.sin(i * 127.1) * 43758.5453; return x - Math.floor(x); }
 
-  function drawTerrain() {
-    if (ST.tDump >= 0) return;
+  var MIST = new Float32Array([0.043, 0.049, 0.054]);
+  function drawTerrain(ball) {
     var tf = 1 - smooth(SYw + H * 0.62, SYw + H * 1.02, ST.cy);
+    if (GL3 && window.Ground.ready()) {
+      var ey = eyeY(), D = Math.max(0, (ey - (floorY - 0.3 * H)) / H), span = SXw + W / 2 - rampE, lands = [];
+      // the drop to the last cradle passes no land: the mountaintop is gone as soon as the camera falls, and the valley comes up only at the end
+      var q = clamp((ST.cy - SYw - H / 2) / (CYo - SYw), 0, 1), far = mode === "site" && (Pr >= 7 || ST.tDump >= 0);
+      var top = mode === "site" ? smooth(0.3, 0.85, (ST.cx - rampE) / span) * (1 - smooth(0.02, 0.2, q)) : 0, val = far ? smooth(0.62, 0.96, q) : 0, land = far ? 0 : 1 - smooth(0.3, 0.85, (ST.cx - rampE) / span);
+      if (far) top = 1 - smooth(0.02, 0.2, q);
+      if (tf * land > 0.004) lands.push({ i: 0, floorY: floorY, lipY: floorY - (BK ? BK.h0 : 0), skew: 0.34, relief: 1, line: 1, alpha: tf * land });
+      if (top > 0.004) { LS.alpha = top; lands.push(LS); }
+      if (val > 0.004) { LC.alpha = val; lands.push(LC); }
+      window.Ground.draw({ W: W, H: H, scl: scl, F: PF, cx: ST.cx, cy: ST.cy, z: ST.z, ex: EX, eyeY: ey, hor: (ey - ST.cy) * ST.z + H / 2, drop: -0.2 * Math.tanh(D / 0.9),
+        tx: ST.bx, ty: ST.by + rb, tilt: ST.tilt || 0, bx: ST.bx, by: ST.by, br: rb, ball: ball, mist: MIST, land: Math.max(land, top, val), lands: lands });
+      return;
+    }
+    if (ST.tDump >= 0) return;
     if (tf <= 0.005) return;
     var cF = ctx; ctx = ctxB; setCam(ctx); ctx.globalAlpha = tf;
     var vx0 = ST.cx - W / (2 * ST.z) - 10, vx1 = ST.cx + W / (2 * ST.z) + 10, vy1 = ST.cy + H / (2 * ST.z);
@@ -1152,7 +1341,7 @@
       for (x = xs; x < xe; x += 4) pts.push([x, Math.min(yCap, floorY - terrH(x))]);
       pts.push([xe, Math.min(yCap, floorY - terrH(xe))]);
       var bot = floorY + 1.15 * H, gr = ctx.createLinearGradient(0, floorY - 120 * scl, 0, bot);
-      gr.addColorStop(0, "#2d3338"); gr.addColorStop(0.14, "#1d2124"); gr.addColorStop(0.5, "#121517"); gr.addColorStop(0.8, "rgba(12,14,15,.6)"); gr.addColorStop(1, "rgba(12,14,15,0)");
+      gr.addColorStop(0, "#252a2e"); gr.addColorStop(0.14, "#15181a"); gr.addColorStop(0.5, "#0b0d0e"); gr.addColorStop(0.8, "rgba(5,6,7,.6)"); gr.addColorStop(1, "rgba(5,6,7,0)");
             ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(pts[0][0], bot);
       for (i = 0; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
       ctx.lineTo(xe, bot); ctx.closePath(); ctx.fill();
@@ -1201,7 +1390,7 @@
     ctx.save(); ctx.translate(ex, ey); ctx.rotate(phi); ctx.translate(-ex, -ey); fn(); ctx.restore();
   }
   function drawPan(p, phi, inner) {
-    var g = SG, ph = g.ph, ry = ph * 0.17, ry2 = ph * 0.5, cx = p.x, cy = p.y - 6, gr, ex = p.x, ey = p.y - g.str;
+    var g = SG, ph = g.ph, tl = clamp((p.y - 6 - eyeY() + SYw) / PF, -0.3, 0.32), ry = ph * Math.max(0.035, Math.abs(tl)), ry2 = ph * 0.5, cx = p.x, cy = p.y - 6, gr, ex = p.x, ey = p.y - g.str;
     panAt(p, phi, function () {
       [-1, 1].forEach(function (sd) {
         ctx.lineCap = "round";
@@ -1213,21 +1402,30 @@
       ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(cx - ph, cy);
       ctx.bezierCurveTo(cx - ph * 0.95, cy + ry2 * 0.9, cx - ph * 0.4, cy + ry2 * 1.05, cx, cy + ry2 * 1.05);
       ctx.bezierCurveTo(cx + ph * 0.4, cy + ry2 * 1.05, cx + ph * 0.95, cy + ry2 * 0.9, cx + ph, cy);
-      ctx.ellipse(cx, cy, ph, ry, 0, 0, PI, false); ctx.closePath(); ctx.fill();
+      ctx.ellipse(cx, cy, ph, ry, 0, 0, PI, tl < 0); ctx.closePath(); ctx.fill();
       gr = ctx.createRadialGradient(cx - ph * 0.2, cy - ry * 0.2, 0, cx, cy, ph);
       gr.addColorStop(0, "#2d3438"); gr.addColorStop(0.7, "#14171a"); gr.addColorStop(1, "#08090a");
-      ctx.fillStyle = gr; ctx.beginPath(); ctx.ellipse(cx, cy, ph, ry, 0, 0, 7); ctx.fill();
+      if (tl > 0) { ctx.fillStyle = gr; ctx.beginPath(); ctx.ellipse(cx, cy, ph, ry, 0, 0, 7); ctx.fill(); }
       ctx.lineWidth = 2.2; ctx.strokeStyle = "rgba(224,230,234,.6)"; ctx.beginPath(); ctx.ellipse(cx, cy, ph, ry, 0, PI, 2 * PI, false); ctx.stroke();
       ctx.strokeStyle = "rgba(150,158,165,.65)"; ctx.beginPath(); ctx.ellipse(cx, cy, ph, ry, 0, 0, PI, false); ctx.stroke();
-      if (inner) inner(cx, cy + ry * 0.25);
+      if (inner) inner(cx, cy + ph * 0.0425);
     });
   }
   var tierT = -9;
   function drawWeight(cx, by, side) {
     var x0 = cx - side / 2, th = side * 0.17, y0 = by - side, gr, rad = side * 0.16, gw = clamp((SP.w - 1) / 1.7, 0, 1);
     var sq = reduce ? 0 : clamp(SP.wv * 0.04, -0.08, 0.08);
-    softShadow(cx, by + 1, side * 0.75 * (1 - sq * 0.5), side * 0.16, 0.7);
+    softShadow(cx, by + 1, side * 0.85 * (1 - sq * 0.5), side * 0.24, 0.7);
     ctx.save(); ctx.translate(cx, by); ctx.scale(1 - sq * 0.55, 1 + sq); ctx.translate(-cx, -by);
+    var wz = side * 0.46, wn = 18, wi, wv, wk, wx = ST.cx + EX - SXw, wy = eyeY() - SYw;
+    for (wi = 0; wi < wn; wi++) {
+      wk = PF / (PF + wz * (1 - 2 * wi / wn));
+      ctx.save(); ctx.translate(wx, wy); ctx.scale(wk, wk); ctx.translate(-wx, -wy);
+      gr = ctx.createLinearGradient(0, y0, 0, by); wv = wi / wn;
+      gr.addColorStop(0, "rgb(" + Math.round(lerp(150, 214, wv)) + "," + Math.round(lerp(206, 255, wv)) + "," + Math.round(lerp(36, 112, wv)) + ")"); gr.addColorStop(0.2, "#5d930c"); gr.addColorStop(1, "#2c4a04");
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.roundRect(x0, y0, side, side, rad); ctx.fill(); ctx.restore();
+    }
+    wk = PF / (PF - wz); ctx.translate(wx, wy); ctx.scale(wk, wk); ctx.translate(-wx, -wy);
     ctx.save(); ctx.shadowColor = "rgba(182,255,42," + (0.14 + 0.3 * gw).toFixed(3) + ")"; ctx.shadowBlur = 5 + 18 * gw;
     gr = ctx.createLinearGradient(0, y0, 0, by); gr.addColorStop(0, "#e9ffa6"); gr.addColorStop(0.3, "#bbff32"); gr.addColorStop(1, "#5e9a0a");
     ctx.fillStyle = gr; ctx.beginPath(); ctx.roundRect(x0, y0, side, side, rad); ctx.fill(); ctx.restore();
@@ -1250,21 +1448,14 @@
     ctx.save(); ctx.translate(SXw, SYw); ctx.globalAlpha = al;
     // the stand sits on a defined platform with a clean edge at each end, built like the cradle's base
     var px0 = g.cx - g.pl, px1 = g.cx + g.pl, pyb = g.pTop;
-    softShadow(g.cx, pyb + BASEH + 4, (px1 - px0) * 0.6, 14, 0.75);
-    gr = ctx.createLinearGradient(0, pyb, 0, pyb + BW * 0.55); gr.addColorStop(0, "#565d63"); gr.addColorStop(1, "#2a2f33");
-    ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(px0 + BW, pyb); ctx.lineTo(px1 - BW, pyb); ctx.lineTo(px1, pyb + BW * 0.55); ctx.lineTo(px0, pyb + BW * 0.55); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = "rgba(226,232,236,.42)"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(px0 + BW, pyb + 0.5); ctx.lineTo(px1 - BW, pyb + 0.5); ctx.stroke();
-    gr = ctx.createLinearGradient(0, pyb + BW * 0.55, 0, pyb + BASEH); gr.addColorStop(0, "#30363b"); gr.addColorStop(0.5, "#1b1f22"); gr.addColorStop(1, "#0f1112");
-    ctx.fillStyle = gr; ctx.beginPath(); ctx.roundRect(px0, pyb + BW * 0.55, px1 - px0, BH, [0, 0, 5, 5]); ctx.fill();
-    ctx.fillStyle = "rgba(255,255,255,.2)"; ctx.fillRect(px0 + 1, pyb + BW * 0.55, px1 - px0 - 2, 1);
-    ctx.save(); ctx.shadowColor = "rgba(182,255,42,.55)"; ctx.shadowBlur = 8; ctx.fillStyle = "rgba(182,255,42,.85)"; ctx.fillRect(px0 + 18, pyb + BW * 0.55 + BH * 0.5, px1 - px0 - 36, 2); ctx.restore();
+    softShadow(g.cx, pyb + BASEH + 6, (px1 - px0) * 0.6, 26, 0.7);
+    drawBox(px0, px1, pyb, BASEH, 1.5 * rb, SXw, SYw, true);
+    softShadow(g.cx + 14, pyb + 2, 176, 30, 0.7);
+    drawBox(g.cx - 110, g.cx + 110, bottom - 4, 28, 0.85 * rb, SXw, SYw, false);
     gr = ctx.createLinearGradient(g.cx - 38, 0, g.cx + 38, 0);
     gr.addColorStop(0, "#0e1012"); gr.addColorStop(0.3, "#3a4147"); gr.addColorStop(0.42, "#6b747b"); gr.addColorStop(0.62, "#262b2f"); gr.addColorStop(1, "#0b0c0d");
-    ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(g.cx - 9, g.beamY); ctx.lineTo(g.cx + 9, g.beamY); ctx.lineTo(g.cx + 34, bottom); ctx.lineTo(g.cx - 34, bottom); ctx.closePath(); ctx.fill();
-    softShadow(g.cx, bottom + 22, 150, 16, 0.6);
-    gr = ctx.createLinearGradient(0, bottom - 4, 0, bottom + 24); gr.addColorStop(0, "#4a5157"); gr.addColorStop(0.15, "#3a4045"); gr.addColorStop(1, "#111314");
-    ctx.fillStyle = gr; ctx.beginPath(); ctx.roundRect(g.cx - 110, bottom - 4, 220, 28, 8); ctx.fill();
-    ctx.fillStyle = "rgba(255,255,255,.22)"; ctx.fillRect(g.cx - 104, bottom - 3, 208, 1.2);
+    softShadow(g.cx + 8, bottom - 3, 58, 13, 0.75);
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(g.cx - 9, g.beamY); ctx.lineTo(g.cx + 9, g.beamY); ctx.lineTo(g.cx + 34, bottom - 4); ctx.ellipse(g.cx, bottom - 4, 34, 9, 0, 0, PI, false); ctx.closePath(); ctx.fill();
     ctx.save(); ctx.translate(g.cx, g.beamY); ctx.rotate(a);
     var bl = g.half + 16;
     gr = ctx.createLinearGradient(0, -bt, 0, bt); gr.addColorStop(0, "#c2cad0"); gr.addColorStop(0.25, "#79828a"); gr.addColorStop(0.62, "#30363a"); gr.addColorStop(1, "#111314");
@@ -1294,7 +1485,7 @@
       if (d > rb * 0.12 && d < W * 0.3) {
         var ws = w * ST.z, n = Math.min(12, Math.ceil(d / (rb * 0.08)) + 1), j;
         var bw = Math.ceil((ws + Math.abs(dx)) * dpr) + 4, bh = Math.ceil((ws + Math.abs(dy)) * dpr) + 4;
-        if (blurC.width < bw || blurC.height < bh) { blurC.width = Math.max(bw, blurC.width); blurC.height = Math.max(bh, blurC.height); }
+        if (blurC.width < bw || blurC.height < bh) { blurC.width = Math.max(bw, blurC.width); blurC.height = Math.max(bh, blurC.height); blurX.imageSmoothingQuality = "high"; }
         blurX.setTransform(1, 0, 0, 1, 0, 0); blurX.clearRect(0, 0, bw, bh); blurX.globalCompositeOperation = "lighter"; blurX.globalAlpha = 1 / n;
         for (j = 0; j < n; j++) { var f = j / (n - 1) - 0.5; blurX.drawImage(o.s, (bw - ws * dpr) / 2 + f * dx * dpr, (bh - ws * dpr) / 2 + f * dy * dpr, ws * dpr, ws * dpr); }
         blurX.globalCompositeOperation = "source-over"; blurX.globalAlpha = 1;
@@ -1325,17 +1516,108 @@
     softShadow(bx, yb + BW * 0.22, rb * (1.1 + h / (160 * scl)), rb * 0.22, 0.7 * pr);
     softShadow(bx, yb + BW * 0.18, rb * 0.45, rb * 0.07, 0.8 * pr * pr);
   }
+  /* ---------- the same scene in real geometry. Positions come from the same functions the 2D fallback uses. ---------- */
+  var PRF = null;
+  function profiles() {
+    if (PRF && PRF.rb === rb && PRF.H === H) return PRF;
+    var P = window.Objects3.profile, ph = SG.ph, pw = clamp(rb * 0.14, 3.4, 8), s = clamp(rb / 50, 0.62, 1.1), R = Math.max(2.05 * rb, 62), hc = SG.bottom - 4 - SG.beamY, col = [[0, -hc + 4], [8 * s, -hc + 4]], i, t, ring = [], rr = clamp(rb * 0.12, 3.5, 6.5);
+    for (i = 0; i <= 12; i++) { t = i / 12; col.push([(8.5 + 13 * Math.pow(t, 2.1)) * s, -hc + 8 + (hc - 8 - 20 * s) * t]); }
+    col.push([25 * s, -17 * s], [31 * s, -13 * s], [32 * s, -10 * s], [31 * s, -7 * s], [37 * s, -5 * s], [39 * s, 0]);
+    for (i = 0; i <= 8; i++) { t = i / 4 * PI; ring.push([rr + 0.95 * Math.cos(t), 0.95 * Math.sin(t)]); }
+    var dish = []; for (i = 0; i <= 8; i++) { t = i / 8 * 0.95; dish.push([t * ph, 1 - 0.2 * ph * t * t]); }
+    dish.push([0.972 * ph, -0.2 * ph], [0.992 * ph, -0.207 * ph], [1.012 * ph, -0.202 * ph], [1.02 * ph, -0.186 * ph]); for (i = 1; i <= 18; i++) { t = i / 18 * PI / 2; dish.push([1.015 * ph * Math.cos(t), ph * (-0.175 + 0.43 * Math.sin(t))]); }
+    PRF = { rb: rb, H: H, pw: pw, s: s, rr: rr, col: P(col), ring: P(ring), dish: P(dish),
+      foot: P([[pw, -1.05 * pw], [1.3 * pw, -1.02 * pw], [1.42 * pw, -0.9 * pw], [1.46 * pw, -0.7 * pw], [1.46 * pw, -0.42 * pw], [1.95 * pw, -0.36 * pw], [2.05 * pw, -0.24 * pw], [2.05 * pw, 0]]),
+      plinth: P([[0, -27], [0.8 * R, -27], [0.835 * R, -26], [0.85 * R, -23.5], [0.85 * R, -14], [0.93 * R, -13], [0.98 * R, -11.5], [R, -8.5], [R, 0]]) };
+    return PRF;
+  }
+  function onBase(g, ox, oy) { var po = g.po || 1.95, ov = g.ov || 1.2; return { x0: g.piv[0] - (po + ov + g.extL) * g.r + ox, x1: g.piv[4] + (po + ov + g.extR) * g.r + ox, y: g.yb + BW * 0.3 + oy, d: frameZ(g) + 0.5 * g.r }; }
+  function cradle3(cr, g, ox, oy, rope, free) {
+    var O = window.Objects3, M = O.M, F = profiles(), r = g.r, po = g.po || 1.95, xs = [g.piv[0] - po * r + ox, g.piv[4] + po * r + ox], b = onBase(g, ox, oy), hb = BASEH - BW * 0.3, fz = frameZ(g), bar = g.barY + oy, pw = F.pw, list = [], pos = [], i;
+    for (i = 0; i < 5; i++) if (!cr.gone[i]) { var q = ballPosS(cr, g, i); pos[i] = { x: q.x + ox, y: q.y + oy, k: list.length, th: Math.atan2(q.x - g.piv[i], q.y - g.barY) }; list.push([q.x + ox, q.y + oy, 0, r]); }
+    if (free) list.push(free);
+    var mid = (b.x0 + b.x1) / 2, hw = (b.x1 - b.x0) / 2, yi = b.y + hb * 0.54;
+    O.ctx({ sph: list, posts: [[xs[0], -fz, pw * 2], [xs[1], -fz, pw * 2], [xs[0], fz, pw * 2], [xs[1], fz, pw * 2]], inl: [b.x0 + 18, b.x1 - 18, yi, b.d] });
+    O.box(mid, b.y + hb / 2, 0, hw, hb / 2, b.d, Math.min(6, hb * 0.3), M.dark);
+    O.box(mid, yi, -b.d, hw - 18, 1.1, 0.9, 0.5, M.light);
+    O.ctx({ sph: list });
+    [fz, -fz].forEach(function (z) {
+      xs.forEach(function (x) { O.lathe(F.foot, x, b.y, z, M.steel); O.tube([x, b.y, z], [x, bar, z], pw, pw, M.steel); O.ball({ x: x, y: bar, z: z, r: pw * 1.42 }); });
+      O.tube([xs[0], bar, z], [xs[1], bar, z], pw * 0.86, pw * 0.86, M.steel);
+      for (i = 0; i < 5; i++) O.tube([g.piv[i] + ox - pw * 0.55, bar, z], [g.piv[i] + ox + pw * 0.55, bar, z], pw * 1.14, pw * 1.14, M.chrome);
+    });
+    for (i = 0; i < 5; i++) {
+      var px = g.piv[i] + ox;
+      if (!pos[i]) {
+        var rp = rope && rope[i], p, n, k, last, e; if (!rp) continue; p = rp.p; n = rp.n;
+        [fz, -fz].forEach(function (z) { last = [px, bar, z]; for (k = 2; k <= n; k += 2) { e = [p[k].x + ox, p[k].y + oy, z * (1 - k / n)]; O.tube(last, e, 0.75, 0.75, M.wire); last = e; } });
+        var a = Math.atan2(p[n].x - p[n - 2].x, p[n].y - p[n - 2].y); O.lathe(F.ring, p[n].x + ox + F.rr * Math.sin(a), p[n].y + oy + F.rr * Math.cos(a), 0, M.chrome, [1, 0, 0, 0, 0, 1, 0, 1, 0]); continue;
+      }
+      var c = pos[i], ux = -Math.sin(c.th), uy = -Math.cos(c.th), tx = c.x + ux * r * 0.97, ty = c.y + uy * r * 0.97, nx = c.x + ux * r * 1.13, ny = c.y + uy * r * 1.13;
+      O.tube([tx, ty, 0], [nx, ny, 0], r * 0.085, r * 0.06, M.chrome);
+      O.tube([nx, ny, 0], [px, bar, fz], 0.75, 0.75, M.wire); O.tube([nx, ny, 0], [px, bar, -fz], 0.75, 0.75, M.wire);
+      O.ball({ x: c.x, y: c.y, r: r, sph: list, self: c.k, gr: [2, b.y, 0, 1], gb: [b.x0, b.x1, b.d, 0], spin: -c.th, seam: 1 });
+    }
+  }
+  function scale3(free) {
+    var al = ST.haze * (1 - smooth(0.4, 0.85, ST.solo || 0)); if (al < 0.01) return;
+    var O = window.Objects3, M = O.M, F = profiles(), g = SG, sc = ST.sc, a = sc.a, ph = g.ph, s = F.s, X = g.cx + SXw, yp = g.pTop + SYw, by = g.beamY + SYw, d = 1.5 * rb, yi = yp + BASEH * 0.52, er = Math.max(6, rb * 0.15), bt = Math.max(5, rb * 0.13);
+    var sq = reduce ? 0 : clamp(SP.wv * 0.04, -0.08, 0.08), side = 1.35 * rb * Math.pow(sc.wr, 0.7), gw = clamp((SP.w - 1) / 1.7, 0, 1), u = reduce ? 0 : (tSim - tierT) / 0.75, hy = side / 2 * (1 + sq);
+    var pans = [[plateL(a), -SW.L.psi], [plateR(a), -SW.R.psi]].map(function (q) { var c = Math.cos(q[1]), n = Math.sin(q[1]), ex = q[0].x + SXw, ey = q[0].y - g.str + SYw; return { ex: ex, ey: ey, M: [c, n, 0, -n, c, 0, 0, 0, 1], at: function (x, y) { return [ex + x * c - y * n, ey + x * n + y * c]; } }; });
+    var wc = pans[1].at(0, g.str - 5 - hy), pc = pans.map(function (p) { return p.at(0, g.str - 6); }), turn = -0.4 + (u > 0 && u < 1 ? tierDir * PI / 2 * sm5(u) : 0), cy = Math.cos(turn), sy = Math.sin(turn), Mp = pans[1].M;
+    var glow = [wc[0], wc[1], 0, 0.05 + 0.07 * gw + (u > 0 && u < 1 ? 0.12 * Math.sin(PI * u) : 0)], fx = [u > 0 && u < 1 ? u : 0, side, 0, 0];
+    O.glow(wc[0], wc[1], 0, side * 1.9, (0.07 + 0.13 * gw) * al);
+    O.ctx({});
+    O.group(al, function () {
+      O.ctxKeep({ posts: [[X, 0, Math.max(2.05 * rb, 62)]], inl: [X - g.pl + 18, X + g.pl - 18, yi, d], sph: pc.map(function (q) { return [q[0], Math.min(q[1] - 0.3 * ph, yp - 0.75 * ph), 0, ph * 0.5]; }) });
+      O.box(X, yp + BASEH / 2, 0, g.pl, BASEH / 2, d, 6, M.slab); O.box(X, yi, -d, g.pl - 18, 1.1, 0.9, 0.5, M.light);
+      O.ctxKeep({ posts: [[X, 0, 39 * s]] }); O.lathe(F.plinth, X, yp, 0, M.satin);
+      O.ctxKeep({}); O.lathe(F.col, X, yp - 27, 0, M.satin);
+      O.tube([X, by, -15 * s], [X, by, 15 * s], 12.5 * s, 12.5 * s, M.steel);
+      [-1, 1].forEach(function (k) { var ex = X + k * g.half * Math.cos(a), ey = by + k * g.half * Math.sin(a); O.tube([X, by, 0], [ex, ey, 0], bt * 1.15, bt * 0.6, M.steel); });
+      pans.forEach(function (p, k) {
+        O.ctxKeep(k ? { sph: [[wc[0], wc[1], 0, side * 0.52]], glow: glow, fx: fx } : { sph: free ? [free] : [] });
+        var o = pc[k], R = 0.99 * ph, i; O.lathe(F.dish, o[0], o[1], 0, k ? M.dishR : M.dish, p.M);
+        for (i = 0; i < 3; i++) { var an = k ? PI / 2 + (i - 1) * 1.2 : PI / 2 + i * 2 * PI / 3, q = p.at(Math.cos(an) * R, g.str - 6 - 0.2 * ph); O.tube([p.ex, p.ey, 0], [q[0], q[1], Math.sin(an) * R], 0.8, 0.8, M.wire); }
+      });
+      O.ctxKeep({ glow: glow, fx: fx });
+      O.box(wc[0], wc[1], 0, side / 2 * (1 - sq * 0.55), hy, side / 2 * (1 - sq * 0.55), side * 0.15, M.green, [Mp[0] * cy, Mp[1] * cy, -sy, Mp[3], Mp[4], 0, Mp[0] * sy, Mp[1] * sy, cy]);
+    });
+    pans.forEach(function (p) { O.ball({ x: p.ex, y: p.ey, z: 0, r: er, al: al }); });
+    O.ball({ x: X, y: by, z: -13 * s, r: 11 * s, al: al });
+  }
+  function drawObjects(showBall, showG, showS, showC) {
+    var O = window.Objects3, free = showBall ? [ST.bx, ST.by, 0, rb] : null, near = null, gr = [0, 0, 0, 1], gb = [0, 0, 1, 0], b, x = ST.bx, y = ST.by, i, q;
+    if (showG) { var cc = ctx; ctx = ctxB; setCam(ctx); b = onBase(GG, 0, 0); softShadow((b.x0 + b.x1) / 2 + 10, floorY + 5, (b.x1 - b.x0) * 0.66, 46, 0.8); ctx = cc; }
+    O.begin({ W: W, H: H, cx: ST.cx, cy: ST.cy, z: ST.z, F: PF, ex: ST.cx + EX, ey: eyeY(), tx: ST.bx, ty: ST.by + rb, tilt: ST.tilt || 0 });
+    if (showG) cradle3(C, GG, 0, 0, mode !== "gate" && ropeG ? [null, null, null, null, ropeG] : null, mode === "flight" ? free : null);
+    if (showS) scale3(ST.onPan || ST.tDump >= 0 || (cine && cine.k === 6) ? free : null);
+    if (showC) cradle3(C2, GC, CXo, CYo, [null, null, null, null, captured ? null : ropeC], ST.tDump >= 0 ? free : null);
+    if (!showBall) { prevScr = null; O.end(); return; }
+    if (ST.onPan) { b = plateL(ST.sc.a); gr = [3, y + rb, 0, 1]; gb = [b.x + SXw, 0, SG.ph, 0]; }
+    else if (ST.tDump >= 0) { b = onBase(GC, CXo, CYo); if (ST.c2.show && y > CYo + GC.barY) { near = [C2, GC, CXo, CYo]; if (x > b.x0 && x < b.x1) { gr = [2, b.y, 0, 1]; gb = [b.x0, b.x1, b.d, 0]; } } }
+    else if (x < rampE) { b = onBase(GG, 0, 0); if (mode === "flight" && x < b.x1) { gr = [2, b.y, 0, 1]; gb = [b.x0, b.x1, b.d, 0]; near = [C, GG, 0, 0]; } else gr = [1, floorY - tH(x), dHdx(x), 0.055 * PF]; }
+    var list = [free]; if (near) for (i = 0; i < 5; i++) if (!near[0].gone[i]) { q = ballPosS(near[0], near[1], i); list.push([q.x + near[2], q.y + near[3], 0, near[1].r]); }
+    var sx = (x - ST.cx) * ST.z + W / 2, sy = (y - ST.cy) * ST.z + H / 2, dx = 0, dy = 0, n = 1;
+    if (prevScr && !MAN && !reduce) { dx = (sx - prevScr.x) * 0.6; dy = (sy - prevScr.y) * 0.6; var dd = Math.hypot(dx, dy); if (dd > rb * 0.12 && dd < W * 0.3) n = Math.min(10, Math.ceil(dd / (rb * 0.09)) + 1); else dx = dy = 0; }
+    prevScr = { x: sx, y: sy };
+    O.ball({ x: x, y: y, r: rb, dx: dx / ST.z, dy: dy / ST.z, n: n, sph: list, self: 0, gr: gr, gb: gb, spin: spin, seam: 1 });
+    O.end();
+  }
   function drawScene() {
+    if (OB && window.Objects3.ready() !== (cv.width === 1)) sizeCanvases();
     ctxB.setTransform(dpr, 0, 0, dpr, 0, 0); ctxB.clearRect(0, 0, W, H);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
-    drawDust(); drawTerrain();
+    var showBall = mode === "flight" || (mode === "site" && ST.bvis && !captured);
+    drawAmbient(); drawDust(); drawTerrain(showBall);
     setCam(ctx);
     var vx0 = ST.cx - W / (2 * ST.z) - 60, vx1 = ST.cx + W / (2 * ST.z) + 60, vy0 = ST.cy - H / (2 * ST.z) - 60, vy1 = ST.cy + H / (2 * ST.z) + 60;
     var showG = vx0 < W + 100 && vy0 < H, showC = (ST.c2.show || captured) && CXo + W > vx0 && CXo < vx1 && CYo + H > vy0 && CYo < vy1;
-    var showBall = mode === "flight" || (mode === "site" && ST.bvis && !captured);
-    if (showG) drawCradle(C, GG, mode !== "gate" && ropeG ? { rope: [null, null, null, null, ropeG] } : null);
-    if (ST.sc.show && SXw + W > vx0 && SXw < vx1 && SYw + H > vy0 && SYw < vy1) drawScale();
-    if (showC) { ctx.save(); ctx.translate(CXo, CYo); drawCradle(C2, GC, { rope: [null, null, null, null, captured ? null : ropeC] }); ctx.restore(); }
+    var showS = ST.sc.show && SXw + W > vx0 && SXw < vx1 && SYw + H > vy0 && SYw < vy1;
+    if (OB && window.Objects3.ready()) { drawObjects(showBall, showG, showS, showC); return; }
+    if (showG) drawCradle(C, GG, mode !== "gate" && ropeG ? { rope: [null, null, null, null, ropeG] } : null, 0, 0);
+    if (showS) drawScale();
+    if (showC) { ctx.save(); ctx.translate(CXo, CYo); drawCradle(C2, GC, { rope: [null, null, null, null, captured ? null : ropeC] }, CXo, CYo); ctx.restore(); }
     if (showBall) {
       if (mode === "flight" && showG) baseShadow(GG, 0, 0, ST.bx, ST.by);
       if (showC && ST.tDump >= 0) baseShadow(GC, CXo, CYo, ST.bx, ST.by);
@@ -1348,8 +1630,8 @@
         ctx.restore();
       }
     } else prevScr = null;
-    if (showG) drawCradleFront(GG);
-    if (showC) { ctx.save(); ctx.translate(CXo, CYo); drawCradleFront(GC); ctx.restore(); }
+    if (showG) drawCradleFront(GG, 0, 0);
+    if (showC) { ctx.save(); ctx.translate(CXo, CYo); drawCradleFront(GC, CXo, CYo); ctx.restore(); }
   }
 
   /* ---------- clack counter: a rolling odometer ---------- */
@@ -1421,8 +1703,14 @@
 
   /* ---------- loop ---------- */
   var last = performance.now();
+  var pfN = 0, pfSlow = 0;
   function frame(now) {
-    var dt = Math.min(0.033, (now - last) / 1000); last = now;
+    var raw = now - last, dt = Math.min(0.033, raw / 1000); last = now;
+    // full device resolution while the frame rate holds; up to two steps down if it doesn't
+    if (!MAN && !DPRQ && booted && QL < 2 && dpr > 1 && now - bootT > 2000 && raw < 250) {
+      pfN++; if (raw > 22) pfSlow++;
+      if (pfN >= 120) { if (pfSlow > 30) { QL++; DPRMAX = 2; sizeCanvases(); } pfN = 0; pfSlow = 0; }
+    }
     if (!MAN) { update(dt); drawScene(); updateDom(); }
     requestAnimationFrame(frame);
   }
@@ -1456,8 +1744,8 @@
       grabTest: 0,
       grab: function (ph, x, y) { if (ph === 0) return pDown(77, x, y, "mouse"); if (ph === 1) pMove(77, x, y, "mouse"); else pUp(77); },
       key: function (dir) { stepKey(dir); },
-      pull: function (side, idx, frac) { loader.style.display = "none"; var a = GG.maxA * (frac || 1) * side; C.lift(side, idx + 1, Math.abs(a)); touched = true; dropAll(C); gArm = true; gClacks = 0; gReady = null; },
-      skip: function () { touched = true; launch(true); },
+      pull: function (side, idx, frac) { loader.style.display = "none"; var a = GG.maxA * (frac || 1) * side; C.lift(side, idx + 1, Math.abs(a)); dropAll(C); gArm = true; gClacks = 0; gReady = null; },
+      skip: function () { launch(true); },
       ballXY: function (i, two) { var cr = two ? C2 : C, g = two ? GC : GG, q = ballPos(cr, g, i), ox = two ? CXo : 0, oy = two ? CYo : 0; return { x: (q.x + ox - ST.cx) * ST.z + W / 2, y: (q.y + oy - ST.cy) * ST.z + H / 2 }; },
       state: function () { return { mode: mode, P: P, X: X, V: V, ctl: ctl, air: B.air, ent: B.ent, tau: tau, zone: zone, Pr: Pr, cine: cine && { k: cine.k, t: cine.t, dir: cine.dir }, captured: captured, clacks: gClacks, c2: c2Clacks, bx: ST.bx, by: ST.by, cx: ST.cx, cy: ST.cy, z: ST.z, GFt: GFt }; },
       st: ST, dur: function () { return DUR; },
