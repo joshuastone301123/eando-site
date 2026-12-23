@@ -8,7 +8,7 @@
   var smooth = function (a, b, x) { var t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
   var eio = function (u) { u = clamp(u, 0, 1); return 0.5 - 0.5 * Math.cos(Math.PI * u); };
   var eBack = function (u) { u = clamp(u, 0, 1); var s = 1.3; return 1 + (s + 1) * Math.pow(u - 1, 3) + s * Math.pow(u - 1, 2); };
-  var Q = location.search, DBG = /[?&]debug/.test(Q), MAN = /[?&]manual/.test(Q), DPRQ = (Q.match(/dpr=([\d.]+)/) || [])[1];
+  var DBG = false, MAN = false, DPRQ;
   var softX = function (e, k) { return e <= -k ? 0 : e >= k ? e : (e + k) * (e + k) / (4 * k); };
   var PI = Math.PI, E3 = function (u) { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); };
   var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
