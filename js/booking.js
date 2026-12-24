@@ -54,7 +54,7 @@
         '<label for="bkE">Email</label><input id="bkE" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="200" required aria-describedby="bkEe"><p class="bk-e" id="bkEe" hidden></p>' +
         '<label for="bkO">What would you like to talk about? <i>Optional</i></label><textarea id="bkO" name="note" rows="3" maxlength="1000"></textarea>' +
         '<div class="bk-fail" role="alert" hidden><p></p><a class="bk-ln" target="_blank" rel="noopener">Use the booking page</a></div>' +
-        '<button type="submit" class="pill big bk-go"><span>Book the call</span></button><p class="bk-fine">Bookings run through Cal.com.</p>' +
+        '<button type="submit" class="pill big bk-go"><span>Book the call</span></button><p class="bk-fine">Bookings run through Cal.com. <a href="privacy.html" target="_blank" rel="noopener">Privacy</a></p>' +
       '</form>' +
     '</section>' +
     '<section class="bk-v" data-v="done" hidden>' +
