@@ -935,9 +935,9 @@
   /* A wheel or trackpad scroll works like a swipe: one push rolls the ball one stop, however hard the push. A trackpad
      keeps sending events after the fingers lift; that fading tail is ignored. A fresh push, or a steady scroll that is
      not fading, earns the next stop once the ball is over the hill. */
-  var PACE = 2.0, WGT = 0.06, WG = { t: -9, L: 0, S: 0, dir: 0, acc: 0, used: false, at: -9, lo: 0 }, want = { dir: 0, until: -9, sus: false }, pendT = 0.07;
+  var WGT = 0.06, WG = { t: -9, L: 0, S: 0, dir: 0, acc: 0, used: false, at: -9, lo: 0 }, want = { dir: 0, until: -9 }, pendT = 0.07;
   function wheelPush(d, now) {
-    var dir = d > 0 ? 1 : -1, m = Math.min(Math.abs(d), 240), gap = now - WG.t, need = zone === 2 || (zone === 0 && dir > 0 && X > 5.88) ? 60 : 24;
+    var dir = d > 0 ? 1 : -1, m = Math.min(Math.abs(d), 240), gap = now - WG.t, need = zone === 2 ? 60 : 24;
     if (dir !== WG.dir && gap < 0.2 && m < 3) return 0;
     if (dir !== WG.dir || gap > 0.2) { if (WG.used || dir !== WG.dir || gap > 0.7) WG.acc = 0; WG.used = false; WG.L = WG.S = m; WG.dir = dir; }
     else {
@@ -964,32 +964,44 @@
     if (cine || touching) return;
     if (zone === 1) { if (f === 1) tierStep(dir); return; }
     lastIn = clk(); hideCue();
-    if (f) { want.dir = dir; want.sus = f === 2; want.until = clk() + 0.35; }
-    else if (!WG.used && zone === 0 && ctl !== "gov") { pend += dir * 0.0016 * Math.min(Math.abs(d), 24); }
+    if (zone === 0) { wheelDrive(d, dir, gap, f); return; }
+    if (f) { want.dir = dir; want.until = clk() + 0.35; }
   }
-  // the stop a push is asking for, or null while the ball is still on its way to the last one
-  function wantStop() {
-    var dir = want.dir, thr = want.sus ? 0.12 : V * dir < -0.05 ? 0.2 : 0.45;
-    if (B.air || (B.ent && X < -0.45)) return null;
-    if (dir > 0 && X > 5.88) return want.sus && ctl !== "rest" ? null : 7;
-    var n = dir > 0 ? Math.ceil(X + thr) : Math.floor(X - thr);
-    if (ctl === "free" && !B.ent && n === aimN && V * dir > 0.05) return null;
-    return n > 6 ? null : n;
-  }
-  var aimN = -1;
   function takeWant() {
     if (!want.dir) return;
-    if (clk() > want.until || cine || touching) { want.dir = 0; return; }
-    if (zone === 2) { if (want.dir < 0) jump(10); want.dir = 0; return; }
-    if (zone !== 0) { want.dir = 0; return; }
-    var n = wantStop(), dir = want.dir; if (n === null) return;
-    want.dir = 0; WG.at = WG.t;
-    if (n > 6) { startCine(6, 1); return; }
-    if (n < 0) return;
-    lastDir = dir; B.ent = false; aimN = n;
-    var v = aim(n, dir);
+    if (clk() > want.until || cine || touching || zone !== 2) { want.dir = 0; return; }
+    if (want.dir < 0) jump(10);
+    want.dir = 0;
+  }
+  /* New ground is rolled for you: a scroll at the furthest stop reached rolls the ball into the next one. Behind it the
+     scroll holds the ball the way a finger does, so the visitor can roam over everything already seen: it follows at a
+     gentle top speed and rolls on by itself once the scroll stops. WH.left is the travel still owed to the scroll, in
+     stops; anything past WOWE is dropped so a hard flick cannot queue up a long run. */
+  var PACE = 2.0, WPX = 800, WTOP = 0.55, WOWE = 0.3, WH = { t: -9, left: 0, dir: 0, fromEnd: false, endAt: -1, acc: 0, seen: 0, roll: null };
+  function wheelDrive(d, dir, gap, f) {
+    var now = clk(), end = dir > 0 && X > WH.seen - 0.15;
+    if (gap > 0.25 || dir !== WH.dir) { WH.acc = 0; WH.fromEnd = end; edgePush = 0; } else if (f) WH.fromEnd = end;
+    if (dir !== WH.dir) WH.left = 0;
+    WH.dir = dir; WH.acc += Math.abs(d);
+    if (WH.roll !== null) { if (dir > 0) return; WH.roll = null; }
+    if (B.ent && X < -0.45) return;
+    if (!end) WH.endAt = -1; else if (WH.endAt < 0) WH.endAt = now;
+    if (end) {
+      // roaming up to the furthest stop never moves on by itself: it takes a new scroll, or a long one that stays there
+      if ((WH.fromEnd || now - WH.endAt > 1.2) && WH.acc >= (WH.seen >= 6 ? 60 : 24)) rollOn();
+      else { WH.left = Math.min(WH.left, Math.max(0, WH.seen - X)); WH.t = now; }
+      return;
+    }
+    if (!inputTick(dir, Math.abs(d) / 240)) { WH.left = 0; return; }
+    WH.left = clamp(WH.left + d / WPX, -WOWE, WOWE); WH.t = now; pend = 0;
+  }
+  function rollOn() {
+    WH.left = 0; WH.fromEnd = false; WH.endAt = -1;
+    if (B.air) return;
+    if (WH.seen >= 6) { startCine(6, 1); return; }
+    var n = WH.seen + 1, v; lastDir = 1; B.ent = false; WH.roll = n; v = aim(n, 1);
     if (v === null) { Tg = n; ctl = "gov"; vCap = 0.9; pend = 0; return; }
-    ctl = "free"; pend = v - V; pendT = 0.12; eng = 1; tau = dir * 0.8;
+    ctl = "free"; pend = v - V; pendT = 0.12; eng = 1; tau = 0.8;
   }
   // roll a stand-in ball at a range of speeds and keep the one that settles on stop n nearest the wanted pace
   function aim(n, dir) {
@@ -1016,7 +1028,7 @@
   var lastWheel = -9, td = null;
   function touchStart(x, y) {
     if (mode !== "site" || cine || veilOn) return false;
-    touching = true; needFresh = false; hideCue(); want.dir = 0; pendT = 0.07;
+    touching = true; needFresh = false; hideCue(); want.dir = 0; WH.left = 0; WH.roll = null;
     td = { x0: x, y0: y, ax: 0, last: 0, t: clk(), vel: 0 };
     return true;
   }
@@ -1039,7 +1051,7 @@
   }
   function stepKey(dir) {
     if (mode !== "site" || cine || veilOn) return;
-    needFresh = false; hideCue();
+    needFresh = false; hideCue(); WH.roll = null;
     var lo = ZL[zone][0], hi = ZL[zone][1], base = ctl === "gov" ? Tg : Math.round(X), n = base + dir;
     if (n > hi) { if (zone < 2) startCine(zone === 0 ? 6 : 10, 1); return; }
     if (n < lo) { if (zone > 0) jump(zone === 1 ? 6 : 10); return; }
@@ -1049,10 +1061,16 @@
   function stepZone(dt) {
     var trk = 0;
     takeWant(); if (cine) return;
+    if (zone === 0) {
+      if (WH.roll !== null && (ctl === "rest" || (Math.abs(X - WH.roll) < 0.04 && Math.abs(V) < 0.25))) WH.roll = null;
+      if (WH.roll === null && Math.abs(X - Math.round(X)) < 0.1) WH.seen = Math.max(WH.seen, clamp(Math.round(X), 0, 6));
+    }
     if (ctl !== "rest") rockT = 0;
     if (td && td.ax) {
       if (clk() - (td.mv || 0) > 0.05) td.vel *= Math.exp(-dt * 12);
       vtg = clamp(td.vel * 0.6 * FLG / dsp, -VIN, VIN); trk = KTR; eng = 1; tau = vtg / VIN;
+    } else if (ctl === "free" && zone === 0 && Math.abs(WH.left) > 0.004 && clk() - WH.t < 0.9) {
+      vtg = clamp(WH.left * 5, -WTOP, WTOP); trk = KTR; eng = 1; tau = vtg / VIN; WH.left -= vtg * dt;
     } else { tau *= Math.exp(-dt * 7); eng *= Math.exp(-dt * 10); }
     if (pend && ctl === "rest") ctl = "free";
     if (ctl === "gov") {
@@ -1102,6 +1120,7 @@
   }
   function jump(n) {
     if (mode !== "site" || veilOn) return;
+    WH.roll = null; WH.left = 0;
     if (!cine && zoneOf(n) === zone) { Tg = n; ctl = "gov"; vCap = Math.max(1.15, Math.abs(n - X) * 0.6); lastDir = n > X ? 1 : -1; return; }
     veilOn = true; veil.classList.add("on"); hideCue();
     setTimeout(function () { setState(n); if (n > 0) gate.style.display = "none"; setTimeout(function () { veil.classList.remove("on"); veilOn = false; }, 90); }, 280);
