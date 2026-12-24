@@ -656,7 +656,12 @@
     placeRxn();
     var cw = small ? W * 0.84 : W * 0.195, cds = [cardA, cardB, cardC];
     cds.forEach(function (c) { c.style.width = cw + "px"; });
+    twoH.parentNode.style.setProperty("top", "20vh");
     if (small) {
+      // phones: the block sits low, ending just above the resting ball
+      var block = cds.reduce(function (n, c) { return n + c.offsetHeight + 8; }, twoH.offsetHeight + 6);
+      var low = floorY - tH(CP[6]) - 2 * rb - camDY - 14 - block;
+      twoH.parentNode.style.setProperty("top", Math.max(twoH.parentNode.offsetTop, low) + "px", "important");
       var top = twoH.parentNode.offsetTop + twoH.offsetHeight + 14;
       cds.forEach(function (c) { c.style.left = W * 0.08 + "px"; c.style.top = top + "px"; top += c.offsetHeight + 8; });
     } else {

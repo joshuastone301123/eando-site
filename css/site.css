@@ -252,3 +252,6 @@ body.loading .stage{transform:scale(1.045);filter:brightness(.6)}
 body:has(#ctText.show) .legal{opacity:1;visibility:visible;transition-delay:0s}
 .legal a{color:inherit}
 @media(max-width:700px),(max-height:500px){.legal{display:none}}
+@media(max-width:700px){.card{border:1.5px solid var(--neon)}}
+@media(max-width:340px) and (max-height:600px){.card{padding:6px 14px}.card p{margin-top:1px;line-height:1.2}}
+@media(min-width:701px) and (max-width:1000px){.card{padding:14px 10px;border-radius:16px}.card h3{font-size:19px}.card p{font-size:13px}}
